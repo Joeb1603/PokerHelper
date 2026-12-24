@@ -14,7 +14,7 @@ npx wrangler login
 npm run deploy
 ```
 
-Either way the address is `https://pokerhelper.<your-subdomain>.workers.dev`.
+Either way the site is at `https://poker.joe-bainbridge.com` and `https://pokerhelper.<your-subdomain>.workers.dev`. Change `routes` in `wrangler.jsonc` for a different domain.
 
 `npm run dev` runs it on this computer only, and `npm test` checks the maths and rules.
 
