@@ -48,11 +48,15 @@ export class Room extends DurableObject {
     return this.room.host;
   }
 
-  async alarm() {
-    for (const ws of this.ctx.getWebSockets()) ws.close(4004, 'Room closed');
+  // 4005 tells every phone the room has ended, as opposed to 4004 for one that never existed.
+  async end() {
     this.room = undefined;
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    for (const ws of this.ctx.getWebSockets()) ws.close(4005, 'Room closed');
   }
+
+  alarm() { return this.end(); }
 
   async fetch() {
     const [client, server] = Object.values(new WebSocketPair());
@@ -88,6 +92,11 @@ export class Room extends DurableObject {
         return this.push(ws);
       }
       if (!at.ready) throw new Error('Say hello first.');
+
+      if (msg.t === 'close') {
+        if (!at.host) throw new Error('Only the host can do that.');
+        return await this.end();
+      }
 
       if (msg.t === 'sit') { // take a new seat by name, or claim one the host already added
         if (this.who(ws).playerId) throw new Error('You already have a seat.');

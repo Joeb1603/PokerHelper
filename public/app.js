@@ -88,10 +88,11 @@ function roomStore(code) {
     sock.onclose = (e) => {
       if (closed || sock !== ws) return;
       s.online = false;
-      if (e.code === 4004) {
+      if (e.code === 4004 || e.code === 4005) {
         closed = true;
         mem.set('last-room', null);
-        return home(`There is no room ${code}. Check the letters with the host.`);
+        mem.set(key, null);
+        return home(e.code === 4005 ? `The game in room ${code} has ended and the room is closed.` :`There is no room ${code}. Check the letters with the host.`);
       }
       $('offline').hidden = false;
       setTimeout(() => s.wake(), Math.min(8000, 500 * 2 ** tries++));
@@ -334,7 +335,7 @@ function settingsDialog() {
 <div class="opt"><label class="tick"><input id="set-banking" type="checkbox" ${o.bankAt ? 'checked' : ''}>Big stacks bank chips</label><div class="fields">${field('bankAt', 'At or above', o.bankAt || 20000)}${field('bankAmount', 'Amount each time', o.bankAmount)}</div></div>
 <ul class="chipset" id="chipset">${chips.map(chipRow).join('')}</ul><div class="acts"><button type="button" data-do="addchip">Add a chip colour</button></div><p class="sum" id="setsum"></p>
 <div class="fields">${field('gameMin', 'Game length, minutes', o.gameMin)}${field('blind', 'Small blind', o.blind)}${field('rebuyUnder', 'Can top up when under', o.rebuyUnder)}${field('topUp', 'Top-up amount', o.topUp)}${field('price', 'Buy-in price, 0 for fun', o.price)}<label>Currency<input id="set-symbol" maxlength="3" value="${esc(o.symbol)}"></label></div>
-<div class="acts" style="flex-wrap:wrap"><button type="button" data-do="resetTimer" data-confirm="Tap again to reset">Reset timer</button><button type="button" data-do="newGame" data-confirm="Tap again to wipe buy-ins and counts">New game, same players</button></div>
+<div class="acts" style="flex-wrap:wrap"><button type="button" data-do="resetTimer" data-confirm="Tap again to reset">Reset timer</button><button type="button" data-do="newGame" data-confirm="Tap again to wipe buy-ins and counts">New game, same players</button>${store.code ? '<button type="button" data-do="closeRoom" data-confirm="Tap again to close it for everyone">Close room</button>' : ''}</div>
 <div class="foot"><button type="button" data-do="close">Cancel</button><button class="go">Save</button></div></form>`);
   sumSettings();
 }
@@ -407,6 +408,7 @@ const actions = {
   sound: () => { mem.set('sound', !soundOn()); render(); chime(false); },
   copy: async (d) => { try { await navigator.clipboard.writeText(d.text); toast('Copied.'); } catch { toast(d.text); } },
   close: () => dlg.close(),
+  closeRoom: () => store.send({ t: 'close' }),
   leave: () => home(),
   home: () => home(),
   solo: () => { store = deviceStore(); $('main').innerHTML = ''; render(); },
