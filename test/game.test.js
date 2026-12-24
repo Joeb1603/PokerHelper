@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { newGame, apply, results, stackValue, clock, upgrade, bankedBy, boughtBy } from '../public/game.js';
+
+const H = { host: true, playerId: null };
+const run = (s, ...ops) => ops.reduce((g, op) => apply(g, op, H, 0), s);
+const chips = [['c1', 1, 10], ['c2', 5, 8], ['c3', 10, 5], ['c4', 25, 4], ['c5', 100, 0]]
+  .map(([id, value, stack]) => ({ id, value, stack, name: id, color: '#123456' }));
+const table = () => run({ ...newGame(), chips, settings: { ...newGame().settings, levelMin: 20, blind: 25 } }, ...['Ann', 'Bo', 'Cy'].map((name) => ({ type: 'add', name })));
+
+test('profit subtracts every buy-in, not just the first', () => {
+  let s = run(table(), { type: 'buyin', id: 'p1', by: 1, amount: 200 });
+  assert.equal(stackValue(s), 200);
+  s = run(s,
+    { type: 'count', id: 'p1', count: { c5: 3, c4: 2 } }, // 350 on 400 in
+    { type: 'count', id: 'p2', count: { c4: 10 } },       // 250 on 200 in
+    { type: 'count', id: 'p3', count: { c5: 2 } });       // 200 on 200 in
+  const r = results(s);
+  assert.deepEqual(r.rows.map((x) => [x.name, x.profit, x.rank]), [['Bo', 50, 1], ['Cy', 0, 2], ['Ann', -50, 3]]);
+  assert.equal(r.diff, 0);
+  assert.ok(r.complete);
+});
+
+test('ties share a rank until drawn, and miscounts are reported', () => {
+  let s = run(table(), ...['p1', 'p2', 'p3'].map((id) => ({ type: 'count', id, count: { c5: id === 'p3' ? 1 : 2 } })));
+  assert.deepEqual(results(s).rows.map((x) => x.rank), [1, 1, 3]);
+  assert.equal(results(s).diff, -100);
+  s = run(s, { type: 'draw', order: ['p1', 'p2'] });
+  assert.deepEqual(results(s).rows.map((x) => [x.id, x.rank]), [['p2', 1], ['p1', 2], ['p3', 3]]);
+});
+
+test('guests can only touch their own seat', () => {
+  const s = table(), g = { host: false, playerId: 'p1' };
+  assert.deepEqual(apply(s, { type: 'buyin', id: 'p1', by: 1, amount: 200 }, g, 0).players[0].bought.length, 2);
+  for (const op of [{ type: 'buyin', id: 'p2', by: 1, amount: 200 }, { type: 'buyin', id: 'p1', by: 1, amount: 1 }, { type: 'buyin', id: 'p1', by: -1 }, { type: 'start' }, { type: 'count', id: 'p2', count: {} }, { type: 'remove', id: 'p2' }])
+    assert.throws(() => apply(s, op, g, 0));
+});
+
+test('timer runs, pauses, changes level and ends', () => {
+  let s = apply(table(), { type: 'start' }, H, 1000);
+  assert.equal(clock(s, 1000 + 25 * 60000).level, 1);
+  s = apply(s, { type: 'pause' }, H, 1000 + 25 * 60000);
+  assert.equal(clock(s, 9e9).t, 25 * 60000);
+  s = apply(s, { type: 'level', by: 1 }, H, 9e9);
+  assert.equal(clock(s, 9e9).level, 2);
+  s = apply(s, { type: 'start' }, H, 0);
+  assert.ok(clock(s, 80 * 60000).over);
+});
+
+test('the default buy-in is 10,000 and blinds stay at 50 / 100', () => {
+  assert.equal(stackValue(newGame()), 10000);
+  assert.equal(clock(newGame(), 0).levels, 1);
+  assert.deepEqual(clock(newGame(), 60 * 60000).blinds, [50, 100]);
+});
+
+test('top-ups come off profit, banked chips count towards it and leave play', () => {
+  let s = run(newGame(), { type: 'add', name: 'Ann' }, { type: 'add', name: 'Bo' }, { type: 'buyin', id: 'p2', by: 1, amount: 5000 }, { type: 'bank', id: 'p1', by: 1 });
+  s = run(s, { type: 'count', id: 'p1', count: { c5: 3 } }, { type: 'count', id: 'p2', count: { c4: 5 } });
+  const r = results(s);
+  assert.deepEqual(r.rows.map((x) => [x.name, x.profit]), [['Ann', 10000], ['Bo', -10000]]);
+  assert.equal(r.expected, 20000);
+  assert.equal(r.diff, 0);
+  s = run(s, { type: 'bank', id: 'p1', by: -1 }, { type: 'buyin', id: 'p2', by: -1 });
+  assert.deepEqual([s.players[0].banked, boughtBy(s.players[1]), s.players[0].count], [[], 10000, null]);
+  assert.throws(() => apply(s, { type: 'bank', id: 'p2', by: 1 }, { host: false, playerId: 'p1' }, 0));
+});
+
+test('changing the starting stack moves starting buy-ins but not top-ups', () => {
+  let s = run(newGame(), { type: 'add', name: 'Ann' }, { type: 'buyin', id: 'p1', by: 1, amount: 5000 });
+  s = run(s, { type: 'settings', settings: s.settings, chips: s.chips.map((c) => ({ ...c, stack: c.id === 'c4' ? 3 : c.stack })) });
+  assert.deepEqual(s.players[0].bought.map((b) => b.paid), [8000, 5000]);
+});
+
+test('with fixed blinds, adding time moves the finish and keeps the clock', () => {
+  let s = apply(newGame(), { type: 'start' }, H, 0);
+  s = apply(s, { type: 'nudge', min: 5 }, H, 60000);
+  assert.equal(clock(s, 60000).gameLeft, 124 * 60000);
+  assert.throws(() => apply(s, { type: 'level', by: 1 }, H, 0));
+});
+
+test('a game saved by the first version still opens', () => {
+  const old = { v: 1, settings: { gameMin: 120, levelMin: 20, blind: 25, price: 5, symbol: '£' }, chips: [[25, 8], [100, 8], [500, 4], [1000, 2], [5000, 1]].map(([value, stack], i) => ({ id: 'c' + (i + 1), value, stack, name: 'x', color: '#123456' })), players: [{ id: 'p1', name: 'Ann', buyins: 2, count: null, draw: 0 }], timer: { running: false, elapsed: 0, startedAt: 0 }, log: [], nextId: 2 };
+  const s = upgrade(old);
+  assert.equal(s.settings.levelMin, 0);
+  assert.equal(s.settings.price, 5);
+  assert.equal(boughtBy(s.players[0]), 20000);
+  assert.equal(s.settings.bankAt, 20000);
+  assert.equal(upgrade({ ...old, settings: { ...old.settings, levelMin: 15 } }).settings.levelMin, 15);
+  assert.equal(results(run(s, { type: 'count', id: 'p1', count: { c5: 4 } })).rows[0].profit, 0);
+});
+
+test('a buy-back empties the bank first, and undo restores both', () => {
+  const buy = { type: 'buyin', id: 'p1', by: 1, amount: 10000 };
+  let s = run(newGame(), { type: 'add', name: 'Ann' }, { type: 'bank', id: 'p1', by: 1 }, buy);
+  assert.deepEqual([bankedBy(s.players[0]), boughtBy(s.players[0]), results(s).expected], [0, 15000, 15000]);
+  assert.throws(() => run(s, { type: 'bank', id: 'p1', by: -1 }));
+  s = run(s, { ...buy, by: -1 });
+  assert.deepEqual([bankedBy(s.players[0]), boughtBy(s.players[0]), results(s).expected], [5000, 10000, 5000]);
+  s = run(s, { type: 'bank', id: 'p1', by: 1 }, { ...buy, amount: 5000 }); // 10,000 banked, 5,000 spent
+  assert.deepEqual([bankedBy(s.players[0]), boughtBy(s.players[0])], [5000, 10000]);
+});

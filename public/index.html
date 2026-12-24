@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Christmas poker night</title>
+<meta name="claude:search" content="A host screen for a casual home poker game at Christmas. It runs a blinds timer drawn as a giant green poker chip on a cranberry red table, tracks who has bought back in, shows what each chip colour is worth, and turns everyone's final chip count into profit and an order for picking presents. Also known as a poker clock, blinds timer or buy-in tracker.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#8c1226">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Figtree:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Christmas poker night</h1>
+  <nav id="nav"></nav>
+</header>
+<div id="offline" role="status" hidden>Connection lost. Reconnecting…</div>
+<main id="main"><p class="wait">Setting the table…</p></main>
+<dialog id="dlg" aria-labelledby="dlg-title"></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
