@@ -4,13 +4,17 @@ A poker timer, buy-in tracker and present-order calculator. The host starts a ro
 
 ## Put it online
 
+In the Cloudflare dashboard, open Workers & Pages, choose Create application, then GitHub, pick this repository and press Save and Deploy. The Worker's name has to be `pokerhelper`, to match `wrangler.jsonc`. After that, every push to `main` goes live.
+
+Or from a computer:
+
 ```
 npm install
 npx wrangler login
 npm run deploy
 ```
 
-The last command prints the address, such as `https://poker-night.<your-subdomain>.workers.dev`.
+Either way the address is `https://pokerhelper.<your-subdomain>.workers.dev`.
 
 `npm run dev` runs it on this computer only, and `npm test` checks the maths and rules.
 
