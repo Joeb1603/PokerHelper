@@ -95,6 +95,8 @@ export class Room extends DurableObject {
         let id = msg.id;
         if (id) {
           if (!next.players.some((p) => p.id === id)) throw new Error('That seat is gone.');
+          // Anyone can tap a name, so claiming one never brings banker rights with it.
+          next.players.find((p) => p.id === id).banker = false;
           // Taking over a name moves the seat here, for someone who closed the tab or changed phone.
           if (Object.values(seats).includes(id) && !msg.takeOver) throw new Error('Someone has just taken that seat. Tap it again if it’s yours.');
         } else id = addPlayer(next, msg.name, Date.now()).id;

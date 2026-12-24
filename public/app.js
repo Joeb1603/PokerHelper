@@ -1,4 +1,4 @@
-import { newGame, apply, clock, results, stackValue, countValue, profitOf, bankedBy, boughtBy, upgrade } from './game.js';
+import { newGame, apply, clock, results, stackValue, countValue, profitOf, bankedBy, boughtBy, isBanker, upgrade } from './game.js';
 import qrcode from './qrcode.js';
 import { MODE } from './config.js';
 
@@ -171,6 +171,7 @@ function render() {
   $('main').className = `table ${you.host ? 'host' : 'guest'} ${s.players.length > 5 ? 'many' : s.players.length > 3 ? 'some' : 'few'}`;
   const stack = stackValue(s), r = results(s), over = clock(s, store.now()).over;
   const me = s.players.find((p) => p.id === you.playerId), o = s.settings;
+  const banker = isBanker(s, you);
   const rebuys = [...new Set([o.topUp, stack])].filter(Boolean).sort((a, b) => a - b);
 
   put('nav', [
@@ -191,7 +192,8 @@ ${o.levelMin ? '<button data-do="level" data-by="-1" id="b-back">Back a level</b
   if (mine.hidden) { /* nothing to draw */ } else if (me) {
     const profit = me.count && profitOf(me, countValue(s, me.count));
     put('mine', `<h2>${esc(me.name)}</h2><p class="big">${fmt(boughtBy(me))}</p><p class="note">bought in total${money(s, boughtBy(me))}${bankedBy(me) ? `, ${fmt(bankedBy(me))} banked` : ''}${me.count ? `. You counted ${fmt(countValue(s, me.count))}, so ${signed(profit)}.` : ''}</p>
-<div class="acts">${rebuys.map((n) => `<button data-do="buyin" data-id="${me.id}" data-n="${n}" data-confirm="Tap again to buy" id="m-buy-${n}">I bought ${fmt(n)}</button>`).join('')}${o.bankAt ? `<button data-do="bank" data-id="${me.id}" data-confirm="Tap again to bank" id="m-bank">Bank ${fmt(o.bankAmount)}</button>` : ''}<button data-do="count" data-id="${me.id}" id="m-count" class="go">${me.count ? 'Change my count' : 'Count my chips'}</button></div>`);
+<p class="note" style="margin-top:10px">${me.banker ? 'You’re a banker. Use the buttons by each name below.' : `To buy more or bank, see ${['the host', ...s.players.filter((p) => p.banker).map((p) => esc(p.name))].join(' or ')}.`}</p>
+<div class="acts"><button data-do="count" data-id="${me.id}" id="m-count" class="go">${me.count ? 'Change my count' : 'Count my chips'}</button></div>`);
   } else {
     put('mine', `<h2>Take a seat</h2><form data-form="sit" class="add" style="border:0"><input id="sit-name" maxlength="20" placeholder="Your name" aria-label="Your name" autocomplete="off"><button class="go">Sit down</button></form>
 ${s.players.length ? `<p class="note" style="margin:12px 0 8px">Already playing? Tap your name to get your seat back.</p><div class="acts" style="margin:0">${s.players.map((p) => `<button data-do="claim" data-id="${p.id}" id="claim-${p.id}"${store.taken.includes(p.id) ? ` data-confirm="Tap again if you’re ${esc(p.name)}"` : ''}>${esc(p.name)}</button>`).join('')}</div>` : ''}`);
@@ -199,7 +201,7 @@ ${s.players.length ? `<p class="note" style="margin:12px 0 8px">Already playing?
 
   const total = s.players.reduce((t, p) => t + boughtBy(p), 0), banked = s.players.reduce((t, p) => t + bankedBy(p), 0);
   put('players', `<div class="head"><h2>${s.players.length ? plural(s.players.length, 'player') : 'Who’s playing?'}</h2><p class="note">${total ? `${fmt(total - banked)} in play${banked ? `, ${fmt(banked)} banked` : ''}${money(s, total)}` : `Everyone starts with ${fmt(stack)}${money(s, stack)}`}</p></div>
-<ul class="players">${s.players.map((p) => `<li><span class="who"><b>${esc(p.name)}</b><span class="note">${fmt(boughtBy(p))} bought${bankedBy(p) ? `, ${fmt(bankedBy(p))} banked` : ''}${p.count ? `, counted ${fmt(countValue(s, p.count))}` : ''}</span></span>${you.host ? `<span class="acts"><button data-do="edit" data-id="${p.id}" id="e-${p.id}" aria-label="Edit ${esc(p.name)}">Edit</button><button data-do="count" data-id="${p.id}" id="c-${p.id}" aria-label="Count chips for ${esc(p.name)}">Count</button>${o.bankAt ? `<button data-do="bank" data-id="${p.id}" id="k-${p.id}" aria-label="Bank ${fmt(o.bankAmount)} for ${esc(p.name)}">Bank ${short(o.bankAmount)}</button>` : ''}${rebuys.map((n) => `<button data-do="buyin" data-id="${p.id}" data-n="${n}" id="b-${p.id}-${n}" class="go" aria-label="${esc(p.name)} bought ${fmt(n)}">+${short(n)}</button>`).join('')}</span>` : ''}</li>`).join('')}</ul>
+<ul class="players">${s.players.map((p) => `<li><span class="who"><b>${esc(p.name)}</b><span class="note">${fmt(boughtBy(p))} bought${bankedBy(p) ? `, ${fmt(bankedBy(p))} banked` : ''}${p.count ? `, counted ${fmt(countValue(s, p.count))}` : ''}${p.banker ? ', banker' : ''}</span></span>${banker ? `<span class="acts">${you.host ? `<button data-do="edit" data-id="${p.id}" id="e-${p.id}" aria-label="Edit ${esc(p.name)}">Edit</button><button data-do="count" data-id="${p.id}" id="c-${p.id}" aria-label="Count chips for ${esc(p.name)}">Count</button>` : ''}${o.bankAt ? `<button data-do="bank" data-id="${p.id}" id="k-${p.id}" aria-label="Bank ${fmt(o.bankAmount)} for ${esc(p.name)}">Bank ${short(o.bankAmount)}</button>` : ''}${rebuys.map((n) => `<button data-do="buyin" data-id="${p.id}" data-n="${n}" id="b-${p.id}-${n}" class="go" aria-label="${esc(p.name)} bought ${fmt(n)}">+${short(n)}</button>`).join('')}</span>` : ''}</li>`).join('')}</ul>
 ${you.host ? '<form data-form="add" class="add"><input id="add-name" maxlength="20" placeholder="Add a player" aria-label="Player name" autocomplete="off"><button class="go">Add</button></form>' : s.players.length ? '' : '<p class="note">Nobody has sat down yet.</p>'}`);
 
   put('guide', `<div class="head"><h2>What the chips are worth</h2><p>Starting stack: ${s.chips.filter((c) => c.stack).map((c) => `${c.stack} ${esc(c.name.toLowerCase())}`).join(', ')}</p></div>
@@ -319,7 +321,7 @@ function editDialog(id) {
   const p = store.state.players.find((x) => x.id === id);
   show(`<form data-form="rename" data-id="${id}"><h2 id="dlg-title">${esc(p.name)}</h2><label>Name<input id="edit-name" maxlength="20" value="${esc(p.name)}" autocomplete="off"></label>
 <label>Bought a different amount<span class="add" style="border:0;padding-top:4px"><input id="edit-amount" type="number" min="1" step="any" inputmode="decimal" placeholder="Such as 7500" style="margin:0"><button type="button" data-do="buyother" data-id="${id}">Add</button></span></label>
-<div class="acts" style="flex-wrap:wrap">${p.bought.length > 1 ? `<button type="button" data-do="unbuy" data-id="${id}">Undo last buy-in (${fmt(p.bought.at(-1).paid + p.bought.at(-1).bank)})</button>` : ''}${p.banked.length && bankedBy(p) >= p.banked.at(-1) ? `<button type="button" data-do="unbank" data-id="${id}">Undo last bank (${fmt(p.banked.at(-1))})</button>` : ''}<button type="button" data-do="remove" data-id="${id}" data-confirm="Tap again to remove">Remove from game</button></div>
+<div class="acts" style="flex-wrap:wrap">${p.bought.length > 1 ? `<button type="button" data-do="unbuy" data-id="${id}">Undo last buy-in (${fmt(p.bought.at(-1).paid + p.bought.at(-1).bank)})</button>` : ''}${p.banked.length && bankedBy(p) >= p.banked.at(-1) ? `<button type="button" data-do="unbank" data-id="${id}">Undo last bank (${fmt(p.banked.at(-1))})</button>` : ''}${p.banker || store.taken.includes(id) ? `<button type="button" data-do="banker" data-id="${id}" data-on="${p.banker ? '' : 1}">${p.banker ? 'Stop being a banker' : 'Make a banker'}</button>` : ''}<button type="button" data-do="remove" data-id="${id}" data-confirm="Tap again to remove">Remove from game</button></div>
 <div class="foot"><button type="button" data-do="close">Cancel</button><button class="go">Save name</button></div></form>`);
 }
 
@@ -376,16 +378,17 @@ const actions = {
     const p = store.state.players.find((x) => x.id === d.id);
     const bank = Math.min(bankedBy(p), Number(d.n));
     if (store.op({ type: 'buyin', id: d.id, by: 1, amount: Number(d.n) }))
-      toast(`${p.name} bought ${fmt(d.n)}${bank ? `, ${fmt(bank)} of it from the bank` : ''}.`, store.you.host && (() => store.op({ type: 'buyin', id: d.id, by: -1 })));
+      toast(`${p.name} bought ${fmt(d.n)}${bank ? `, ${fmt(bank)} of it from the bank` : ''}.`, () => store.op({ type: 'buyin', id: d.id, by: -1 }));
   },
   bank: (d) => {
     const p = store.state.players.find((x) => x.id === d.id);
     if (store.op({ type: 'bank', id: d.id, by: 1 }))
-      toast(`${p.name} banked ${fmt(store.state.settings.bankAmount)}.`, store.you.host && (() => store.op({ type: 'bank', id: d.id, by: -1 })));
+      toast(`${p.name} banked ${fmt(store.state.settings.bankAmount)}.`, () => store.op({ type: 'bank', id: d.id, by: -1 }));
   },
   unbank: (d) => { if (store.op({ type: 'bank', id: d.id, by: -1 })) dlg.close(); },
   buyother: (d) => { if (store.op({ type: 'buyin', id: d.id, by: 1, amount: $('edit-amount').value })) dlg.close(); },
   unbuy: (d) => { if (store.op({ type: 'buyin', id: d.id, by: -1 })) dlg.close(); },
+  banker: (d) => { if (store.op({ type: 'banker', id: d.id, on: !!d.on })) dlg.close(); },
   remove: (d) => { if (store.op({ type: 'remove', id: d.id })) dlg.close(); },
   claim: (d) => store.send({ t: 'sit', id: d.id, takeOver: 'confirm' in d }),
   count: (d) => countDialog(d.id),

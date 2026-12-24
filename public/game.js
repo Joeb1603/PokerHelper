@@ -134,10 +134,14 @@ export function addPlayer(s, name, now) {
   return p;
 }
 
+// The host can always buy players in and bank their chips, and can make other players bankers too.
+export const isBanker = (s, who) => who.host || !!s.players.find((p) => p.id === who.playerId)?.banker;
+
 // `who` is { host: boolean, playerId: string | null }. Returns a changed copy, or throws with a message to show.
 export function apply(state, op, who, now) {
   const s = structuredClone(state);
   const host = () => who.host || fail('Only the host can do that.');
+  const banker = () => isBanker(s, who) || fail('Only a banker can do that.');
   const mine = (id) => who.host || (id && who.playerId === id) || fail('You can only change your own chips.');
   const t = s.timer;
   const freeze = () => { t.elapsed = clock(s, now).t; t.startedAt = now; };
@@ -183,6 +187,13 @@ export function apply(state, op, who, now) {
       p.name = name;
       break;
     }
+    case 'banker': {
+      host();
+      const p = player(s, op.id);
+      p.banker = !!op.on;
+      log(s, now, p.banker ? `${p.name} is now a banker` : `${p.name} is no longer a banker`);
+      break;
+    }
     case 'remove': {
       host();
       const p = player(s, op.id);
@@ -191,16 +202,14 @@ export function apply(state, op, who, now) {
       break;
     }
     case 'buyin': {
-      mine(op.id);
+      banker();
       const p = player(s, op.id);
       if (op.by < 0) {
-        host();
         if (p.bought.length < 2) fail(`${p.name} has not bought back in.`);
         const { paid, bank } = p.bought.pop();
         log(s, now, `${p.name}'s last buy-in of ${round2(paid + bank)} was undone`);
       } else {
         const amount = round2(num(op.amount, 0.01, 1e9, 'Amount'));
-        if (!who.host && amount !== s.settings.topUp && amount !== stackValue(s)) fail('Ask the host to add a different amount.');
         if (p.bought.length >= 99) fail('That is a lot of buy-ins. 99 is the limit.');
         const bank = Math.min(bankedBy(p), amount);
         p.bought.push({ paid: round2(amount - bank), bank });
@@ -211,10 +220,9 @@ export function apply(state, op, who, now) {
       break;
     }
     case 'bank': {
-      mine(op.id);
+      banker();
       const p = player(s, op.id);
       if (op.by < 0) {
-        host();
         if (!p.banked.length) fail(`${p.name} has nothing banked.`);
         if (bankedBy(p) < p.banked.at(-1)) fail(`${p.name} has already used that to buy back in.`);
         log(s, now, `${p.name} took ${p.banked.pop()} back out of the bank`);

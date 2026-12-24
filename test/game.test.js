@@ -29,11 +29,19 @@ test('ties share a rank until drawn, and miscounts are reported', () => {
   assert.deepEqual(results(s).rows.map((x) => [x.id, x.rank]), [['p2', 1], ['p1', 2], ['p3', 3]]);
 });
 
-test('guests can only touch their own seat', () => {
-  const s = table(), g = { host: false, playerId: 'p1' };
-  assert.deepEqual(apply(s, { type: 'buyin', id: 'p1', by: 1, amount: 200 }, g, 0).players[0].bought.length, 2);
-  for (const op of [{ type: 'buyin', id: 'p2', by: 1, amount: 200 }, { type: 'buyin', id: 'p1', by: 1, amount: 1 }, { type: 'buyin', id: 'p1', by: -1 }, { type: 'start' }, { type: 'count', id: 'p2', count: {} }, { type: 'remove', id: 'p2' }])
-    assert.throws(() => apply(s, op, g, 0));
+test('guests can count their own chips, and only bankers buy in or bank', () => {
+  let s = table();
+  const g = { host: false, playerId: 'p1' }, buy = { type: 'buyin', id: 'p2', by: 1, amount: 200 };
+  assert.ok(apply(s, { type: 'count', id: 'p1', count: {} }, g, 0).players[0].count);
+  const never = [{ type: 'start' }, { type: 'count', id: 'p2', count: {} }, { type: 'remove', id: 'p2' }, { type: 'banker', id: 'p1', on: true }];
+  for (const op of [...never, buy, { ...buy, id: 'p1' }, { type: 'bank', id: 'p1', by: 1 }]) assert.throws(() => apply(s, op, g, 0), /Only|your own/);
+  s = run(s, { type: 'banker', id: 'p1', on: true });
+  const bought = apply(s, buy, g, 0);
+  assert.equal(bought.players[1].bought.length, 2);
+  assert.equal(apply(bought, { ...buy, by: -1 }, g, 0).players[1].bought.length, 1);
+  for (const op of never) assert.throws(() => apply(s, op, g, 0));
+  s = run(s, { type: 'banker', id: 'p1', on: false });
+  assert.throws(() => apply(s, buy, g, 0), /Only a banker/);
 });
 
 test('timer runs, pauses, changes level and ends', () => {
