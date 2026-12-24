@@ -65,6 +65,9 @@ export const boughtBy = (p) => sum(p.bought.map((b) => b.paid));
 export const stackValue = (s) => round2(s.chips.reduce((t, c) => t + c.value * c.stack, 0));
 export const countValue = (s, count) => round2(s.chips.reduce((t, c) => t + c.value * (count?.[c.id] || 0), 0));
 
+// Everything bought and not banked: the chips that should be on the table.
+export const inPlay = (s) => round2(s.players.reduce((t, p) => t + boughtBy(p) - bankedBy(p), 0));
+
 // What a player is up or down if they hold `chips` now.
 export const profitOf = (p, chips) => round2(chips + bankedBy(p) - boughtBy(p));
 
@@ -101,7 +104,7 @@ export function results(s) {
     r.rank = up && up.profit === r.profit && up.draw === r.draw ? up.rank : i + 1;
   });
   for (const r of rows) r.tied = rows.some((o) => o !== r && o.rank === r.rank);
-  const expected = round2(s.players.reduce((t, p) => t + boughtBy(p) - bankedBy(p), 0)); // chips still in play
+  const expected = inPlay(s);
   const counted = round2(rows.reduce((t, r) => t + r.chips, 0));
   return {
     rows, expected, counted, diff: round2(counted - expected),
@@ -217,6 +220,8 @@ export function apply(state, op, who, now) {
         log(s, now, `${p.name} took ${p.banked.pop()} back out of the bank`);
       } else {
         if (!s.settings.bankAt) fail('Banking is turned off.');
+        const need = Math.max(s.settings.bankAt, s.settings.bankAmount);
+        if (inPlay(s) < need) fail(`Only ${inPlay(s).toLocaleString('en-GB')} is on the table, so nobody can have ${need.toLocaleString('en-GB')} to bank from yet.`);
         if (p.banked.length >= 99) fail('That is a lot of banking. 99 times is the limit.');
         p.banked.push(s.settings.bankAmount);
         log(s, now, `${p.name} banked ${s.settings.bankAmount}`);

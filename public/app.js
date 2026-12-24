@@ -193,9 +193,8 @@ ${o.levelMin ? '<button data-do="level" data-by="-1" id="b-back">Back a level</b
     put('mine', `<h2>${esc(me.name)}</h2><p class="big">${fmt(boughtBy(me))}</p><p class="note">bought in total${money(s, boughtBy(me))}${bankedBy(me) ? `, ${fmt(bankedBy(me))} banked` : ''}${me.count ? `. You counted ${fmt(countValue(s, me.count))}, so ${signed(profit)}.` : ''}</p>
 <div class="acts">${rebuys.map((n) => `<button data-do="buyin" data-id="${me.id}" data-n="${n}" data-confirm="Tap again to buy" id="m-buy-${n}">I bought ${fmt(n)}</button>`).join('')}${o.bankAt ? `<button data-do="bank" data-id="${me.id}" data-confirm="Tap again to bank" id="m-bank">Bank ${fmt(o.bankAmount)}</button>` : ''}<button data-do="count" data-id="${me.id}" id="m-count" class="go">${me.count ? 'Change my count' : 'Count my chips'}</button></div>`);
   } else {
-    const free = s.players.filter((p) => !store.taken.includes(p.id));
     put('mine', `<h2>Take a seat</h2><form data-form="sit" class="add" style="border:0"><input id="sit-name" maxlength="20" placeholder="Your name" aria-label="Your name" autocomplete="off"><button class="go">Sit down</button></form>
-${free.length ? `<p class="note" style="margin:12px 0 8px">Already on the list? Tap your name.</p><div class="acts" style="margin:0">${free.map((p) => `<button data-do="claim" data-id="${p.id}" id="claim-${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}`);
+${s.players.length ? `<p class="note" style="margin:12px 0 8px">Already playing? Tap your name to get your seat back.</p><div class="acts" style="margin:0">${s.players.map((p) => `<button data-do="claim" data-id="${p.id}" id="claim-${p.id}"${store.taken.includes(p.id) ? ` data-confirm="Tap again if you’re ${esc(p.name)}"` : ''}>${esc(p.name)}</button>`).join('')}</div>` : ''}`);
   }
 
   const total = s.players.reduce((t, p) => t + boughtBy(p), 0), banked = s.players.reduce((t, p) => t + bankedBy(p), 0);
@@ -320,7 +319,7 @@ function editDialog(id) {
   const p = store.state.players.find((x) => x.id === id);
   show(`<form data-form="rename" data-id="${id}"><h2 id="dlg-title">${esc(p.name)}</h2><label>Name<input id="edit-name" maxlength="20" value="${esc(p.name)}" autocomplete="off"></label>
 <label>Bought a different amount<span class="add" style="border:0;padding-top:4px"><input id="edit-amount" type="number" min="1" step="any" inputmode="decimal" placeholder="Such as 7500" style="margin:0"><button type="button" data-do="buyother" data-id="${id}">Add</button></span></label>
-<div class="acts" style="flex-wrap:wrap">${p.bought.length > 1 ? `<button type="button" data-do="unbuy" data-id="${id}">Undo last buy-in (${fmt(p.bought.at(-1).paid + p.bought.at(-1).bank)})</button>` : ''}${p.banked.length && bankedBy(p) >= p.banked.at(-1) ? `<button type="button" data-do="unbank" data-id="${id}">Undo last bank (${fmt(p.banked.at(-1))})</button>` : ''}${store.taken.includes(id) ? `<button type="button" data-do="free" data-id="${id}">Let them join on another phone</button>` : ''}<button type="button" data-do="remove" data-id="${id}" data-confirm="Tap again to remove">Remove from game</button></div>
+<div class="acts" style="flex-wrap:wrap">${p.bought.length > 1 ? `<button type="button" data-do="unbuy" data-id="${id}">Undo last buy-in (${fmt(p.bought.at(-1).paid + p.bought.at(-1).bank)})</button>` : ''}${p.banked.length && bankedBy(p) >= p.banked.at(-1) ? `<button type="button" data-do="unbank" data-id="${id}">Undo last bank (${fmt(p.banked.at(-1))})</button>` : ''}<button type="button" data-do="remove" data-id="${id}" data-confirm="Tap again to remove">Remove from game</button></div>
 <div class="foot"><button type="button" data-do="close">Cancel</button><button class="go">Save name</button></div></form>`);
 }
 
@@ -388,8 +387,7 @@ const actions = {
   buyother: (d) => { if (store.op({ type: 'buyin', id: d.id, by: 1, amount: $('edit-amount').value })) dlg.close(); },
   unbuy: (d) => { if (store.op({ type: 'buyin', id: d.id, by: -1 })) dlg.close(); },
   remove: (d) => { if (store.op({ type: 'remove', id: d.id })) dlg.close(); },
-  free: (d) => { if (store.send({ t: 'free', id: d.id })) { dlg.close(); toast('Done. They can join and tap their name.'); } },
-  claim: (d) => store.send({ t: 'sit', id: d.id }),
+  claim: (d) => store.send({ t: 'sit', id: d.id, takeOver: 'confirm' in d }),
   count: (d) => countDialog(d.id),
   uncount: (d) => { if (store.op({ type: 'count', id: d.id, count: null })) dlg.close(); },
   edit: (d) => editDialog(d.id),

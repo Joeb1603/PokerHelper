@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, apply, results, stackValue, clock, upgrade, bankedBy, boughtBy } from '../public/game.js';
+import { newGame, apply, results, stackValue, clock, upgrade, bankedBy, boughtBy, inPlay } from '../public/game.js';
 
 const H = { host: true, playerId: null };
 const run = (s, ...ops) => ops.reduce((g, op) => apply(g, op, H, 0), s);
@@ -91,11 +91,20 @@ test('a game saved by the first version still opens', () => {
 
 test('a buy-back empties the bank first, and undo restores both', () => {
   const buy = { type: 'buyin', id: 'p1', by: 1, amount: 10000 };
-  let s = run(newGame(), { type: 'add', name: 'Ann' }, { type: 'bank', id: 'p1', by: 1 }, buy);
-  assert.deepEqual([bankedBy(s.players[0]), boughtBy(s.players[0]), results(s).expected], [0, 15000, 15000]);
+  let s = run(newGame(), { type: 'add', name: 'Ann' }, { type: 'add', name: 'Bo' }, { type: 'bank', id: 'p1', by: 1 }, buy);
+  assert.deepEqual([bankedBy(s.players[0]), boughtBy(s.players[0]), results(s).expected], [0, 15000, 25000]);
   assert.throws(() => run(s, { type: 'bank', id: 'p1', by: -1 }));
   s = run(s, { ...buy, by: -1 });
-  assert.deepEqual([bankedBy(s.players[0]), boughtBy(s.players[0]), results(s).expected], [5000, 10000, 5000]);
-  s = run(s, { type: 'bank', id: 'p1', by: 1 }, { ...buy, amount: 5000 }); // 10,000 banked, 5,000 spent
+  assert.deepEqual([bankedBy(s.players[0]), boughtBy(s.players[0]), results(s).expected], [5000, 10000, 15000]);
+  s = run(s, { ...buy, id: 'p2', amount: 5000 }, { type: 'bank', id: 'p1', by: 1 }, { ...buy, amount: 5000 }); // 10,000 banked, 5,000 spent
   assert.deepEqual([bankedBy(s.players[0]), boughtBy(s.players[0])], [5000, 10000]);
+});
+
+test('nobody can bank until enough chips are on the table', () => {
+  const bank = { type: 'bank', id: 'p1', by: 1 };
+  let s = run(newGame(), { type: 'add', name: 'Ann' });
+  assert.throws(() => run(s, bank), /10,000 is on the table/);
+  s = run(s, { type: 'add', name: 'Bo' }, bank);
+  assert.equal(inPlay(s), 15000);
+  assert.throws(() => run(s, bank));
 });
