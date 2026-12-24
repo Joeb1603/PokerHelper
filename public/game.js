@@ -9,8 +9,8 @@ export const MAX_PLAYERS = 24;
 export function newGame() {
   return {
     v: 3,
-    // levelMin 0 keeps the blinds fixed. bankAt 0 turns banking off.
-    // Below rebuyUnder a player can buy topUp more chips, or a whole new stack once they are out.
+    // levelMin 0 keeps the blinds fixed. At bankAt a player buys out bankAmount at a time. bankAt 0 turns that off.
+    // Below rebuyUnder a player can buy in for topUp more, as many times as they like.
     settings: { gameMin: 120, levelMin: 0, blind: 50, rebuyUnder: 5000, topUp: 5000, bankAt: 20000, bankAmount: 5000, price: 0, symbol: '£' },
     chips: [
       { id: 'c1', name: 'Green', color: '#2f9a48', value: 50, stack: 10 },
@@ -58,10 +58,17 @@ const whole = (v, min, max, what) => {
 
 export const round2 = (n) => Math.round(n * 100) / 100;
 const sum = (list) => round2(list.reduce((t, n) => t + n, 0));
-// p.banked lists every amount put in the bank. Each entry in p.bought says how much was newly
-// paid for and how much came back out of the bank, so an undo can restore both.
-export const bankedBy = (p) => round2(sum(p.banked) - sum(p.bought.map((b) => b.bank)));
-export const boughtBy = (p) => sum(p.bought.map((b) => b.paid));
+// p.bought starts with the starting stack, then lists every buy-in. An entry's `bank` part was paid
+// for with banked chips. p.banked lists every buy-out. Counters show the totals in units of
+// settings.topUp and settings.bankAmount.
+const cost = (b) => round2(b.paid + b.bank);
+export const boughtBy = (p) => sum(p.bought.map(cost));
+export const bankedBy = (p) => sum(p.banked);
+export const buyInUnit = (s) => s.settings.topUp || stackValue(s);
+export const buyIns = (s, p) => round2(sum(p.bought.slice(1).map(cost)) / buyInUnit(s));
+export const buyOuts = (s, p) => round2(bankedBy(p) / s.settings.bankAmount);
+const bankLeft = (p) => round2(bankedBy(p) - sum(p.bought.map((b) => b.bank)));
+
 export const stackValue = (s) => round2(s.chips.reduce((t, c) => t + c.value * c.stack, 0));
 export const countValue = (s, count) => round2(s.chips.reduce((t, c) => t + c.value * (count?.[c.id] || 0), 0));
 
@@ -121,6 +128,13 @@ function log(s, now, msg) {
 
 function player(s, id) {
   return s.players.find((p) => p.id === id) || fail('That player is no longer in the game.');
+}
+
+function checkBuyOut(s, p) {
+  if (!s.settings.bankAt) fail('Buy-outs are turned off.');
+  const need = Math.max(s.settings.bankAt, s.settings.bankAmount);
+  if (inPlay(s) < need) fail(`Only ${inPlay(s).toLocaleString('en-GB')} is on the table, so nobody can have ${need.toLocaleString('en-GB')} to buy out from yet.`);
+  if (p.banked.length >= 99) fail('That is a lot of buy-outs. 99 is the limit.');
 }
 
 export function addPlayer(s, name, now) {
@@ -201,6 +215,31 @@ export function apply(state, op, who, now) {
       log(s, now, `${p.name} was removed`);
       break;
     }
+    case 'adjust': { // the - and + either side of a player's buy-ins or buy-outs
+      banker();
+      const p = player(s, op.id), out = op.what === 'out', word = out ? 'buy-out' : 'buy-in';
+      if (op.by < 0) {
+        let left = out ? s.settings.bankAmount : buyInUnit(s);
+        const list = out ? p.banked : p.bought, keep = out ? 0 : 1;
+        if (list.length <= keep) fail(`${p.name} has no ${word}s to take off.`);
+        while (left > 0 && list.length > keep) {
+          const last = list.pop(), size = out ? last : cost(last);
+          if (size > left) list.push(out ? round2(size - left) : { paid: round2(size - left), bank: 0 });
+          left = round2(left - size);
+        }
+        if (inPlay(s) < 0) fail('That would leave less than nothing on the table. Take off a buy-out first.');
+      } else if (out) {
+        checkBuyOut(s, p);
+        p.banked.push(s.settings.bankAmount);
+      } else {
+        if (p.bought.length >= 99) fail('That is a lot of buy-ins. 99 is the limit.');
+        p.bought.push({ paid: buyInUnit(s), bank: 0 });
+      }
+      log(s, now, `${p.name} ${op.by < 0 ? 'had a' : 'took a'} ${word}${op.by < 0 ? ' taken off' : ''}, now ${out ? buyOuts(s, p) : buyIns(s, p)}`);
+      s.players.forEach((o) => { o.draw = 0; });
+      break;
+    }
+    // 'buyin' and 'bank' are from before the counters. Pages opened back then still send them.
     case 'buyin': {
       banker();
       const p = player(s, op.id);
@@ -211,7 +250,7 @@ export function apply(state, op, who, now) {
       } else {
         const amount = round2(num(op.amount, 0.01, 1e9, 'Amount'));
         if (p.bought.length >= 99) fail('That is a lot of buy-ins. 99 is the limit.');
-        const bank = Math.min(bankedBy(p), amount);
+        const bank = Math.min(Math.max(0, bankLeft(p)), amount);
         p.bought.push({ paid: round2(amount - bank), bank });
         p.count = null;
         log(s, now, `${p.name} bought ${amount} more${bank ? `, ${bank} of it from the bank` : ''}`);
@@ -224,13 +263,10 @@ export function apply(state, op, who, now) {
       const p = player(s, op.id);
       if (op.by < 0) {
         if (!p.banked.length) fail(`${p.name} has nothing banked.`);
-        if (bankedBy(p) < p.banked.at(-1)) fail(`${p.name} has already used that to buy back in.`);
+        if (bankLeft(p) < p.banked.at(-1)) fail(`${p.name} has already used that to buy back in.`);
         log(s, now, `${p.name} took ${p.banked.pop()} back out of the bank`);
       } else {
-        if (!s.settings.bankAt) fail('Banking is turned off.');
-        const need = Math.max(s.settings.bankAt, s.settings.bankAmount);
-        if (inPlay(s) < need) fail(`Only ${inPlay(s).toLocaleString('en-GB')} is on the table, so nobody can have ${need.toLocaleString('en-GB')} to bank from yet.`);
-        if (p.banked.length >= 99) fail('That is a lot of banking. 99 times is the limit.');
+        checkBuyOut(s, p);
         p.banked.push(s.settings.bankAmount);
         log(s, now, `${p.name} banked ${s.settings.bankAmount}`);
       }
@@ -265,9 +301,9 @@ export function apply(state, op, who, now) {
         levelMin: whole(o.levelMin || 0, 0, 240, 'Minutes per blind level'),
         blind: round2(num(o.blind, 0.01, 1000000, 'First small blind')),
         rebuyUnder: round2(num(o.rebuyUnder || 0, 0, 1e9, 'Buy back in under')),
-        topUp: round2(num(o.topUp || 0, 0, 1e9, 'Top-up')),
-        bankAt: round2(num(o.bankAt || 0, 0, 1e9, 'Bank past')),
-        bankAmount: round2(num(o.bankAmount, 0.01, 1e9, 'Amount to bank')),
+        topUp: round2(num(o.topUp, 0.01, 1e9, 'One buy-in')),
+        bankAt: round2(num(o.bankAt || 0, 0, 1e9, 'Buy out at')),
+        bankAmount: round2(num(o.bankAmount, 0.01, 1e9, 'One buy-out')),
         price: round2(num(o.price || 0, 0, 100000, 'Buy-in price')),
         symbol: text(o.symbol, 3) || '£',
       };

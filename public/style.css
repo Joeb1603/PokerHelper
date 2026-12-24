@@ -39,9 +39,13 @@ label{display:block;font-weight:600}label input{margin-top:4px;font-weight:400}
 .head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;margin-bottom:8px}
 .stack{display:grid;gap:20px}
 ul,ol{list-style:none;margin:0;padding:0}
-.players li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line)}
+.players li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 0;border-top:1px solid var(--line)}
 .players .who{flex:1 1 130px}.who b{display:block;font-size:19px;line-height:1.2;overflow-wrap:anywhere}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
+.counter{display:grid;grid-template-columns:44px minmax(30px,auto) 44px;align-items:center;text-align:center;font-size:14px;line-height:1.2}
+.counter span{grid-column:1/-1;padding-bottom:3px}.counter b{font:400 22px/1 var(--slab)}
+.paper .counter button{min-height:44px;padding:0;font-size:24px;line-height:1;background:var(--green);color:var(--cream)}
+.players .acts{align-items:end}.players .acts>button{padding-inline:14px;min-height:44px}
 .add{display:flex;gap:8px;padding-top:12px;border-top:1px solid var(--line)}.add button{flex:none}
 .note{color:#6b4148}.err{color:#b01229;font-weight:600;min-height:1.45em}
 .mine .big{font:400 44px/1 var(--slab);margin:6px 0 2px}

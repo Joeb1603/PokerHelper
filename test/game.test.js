@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, apply, results, stackValue, clock, upgrade, bankedBy, boughtBy, inPlay } from '../public/game.js';
+import { newGame, apply, results, stackValue, clock, upgrade, bankedBy, boughtBy, buyIns, buyOuts, inPlay } from '../public/game.js';
 
 const H = { host: true, playerId: null };
 const run = (s, ...ops) => ops.reduce((g, op) => apply(g, op, H, 0), s);
@@ -97,15 +97,31 @@ test('a game saved by the first version still opens', () => {
   assert.equal(results(run(s, { type: 'count', id: 'p1', count: { c5: 4 } })).rows[0].profit, 0);
 });
 
-test('a buy-back empties the bank first, and undo restores both', () => {
-  const buy = { type: 'buyin', id: 'p1', by: 1, amount: 10000 };
-  let s = run(newGame(), { type: 'add', name: 'Ann' }, { type: 'add', name: 'Bo' }, { type: 'bank', id: 'p1', by: 1 }, buy);
-  assert.deepEqual([bankedBy(s.players[0]), boughtBy(s.players[0]), results(s).expected], [0, 15000, 25000]);
-  assert.throws(() => run(s, { type: 'bank', id: 'p1', by: -1 }));
-  s = run(s, { ...buy, by: -1 });
-  assert.deepEqual([bankedBy(s.players[0]), boughtBy(s.players[0]), results(s).expected], [5000, 10000, 15000]);
-  s = run(s, { ...buy, id: 'p2', amount: 5000 }, { type: 'bank', id: 'p1', by: 1 }, { ...buy, amount: 5000 }); // 10,000 banked, 5,000 spent
-  assert.deepEqual([bankedBy(s.players[0]), boughtBy(s.players[0])], [5000, 10000]);
+test('counters move profit by one unit each way and stop at zero', () => {
+  const step = (what, by, id = 'p1') => ({ type: 'adjust', id, what, by });
+  let s = run(newGame(), { type: 'add', name: 'Ann' }, { type: 'add', name: 'Bo' });
+  assert.deepEqual([buyIns(s, s.players[0]), buyOuts(s, s.players[0])], [0, 0]);
+  s = run(s, step('in', 1), step('in', 1), step('out', 1));
+  const p = s.players[0];
+  assert.deepEqual([buyIns(s, p), buyOuts(s, p), boughtBy(p), bankedBy(p), inPlay(s)], [2, 1, 20000, 5000, 25000]);
+  s = run(s, { type: 'count', id: 'p1', count: { c5: 4 } });
+  assert.equal(results(s).rows[0].profit, 5000); // 20,000 left + 5,000 out - 20,000 bought
+  s = run(s, step('in', -1));
+  assert.equal(results(s).rows[0].profit, 10000); // a correction keeps the count
+  s = run(s, step('in', -1), step('out', -1));
+  assert.deepEqual([buyIns(s, s.players[0]), buyOuts(s, s.players[0]), boughtBy(s.players[0])], [0, 0, 10000]);
+  assert.throws(() => run(s, step('in', -1)), /no buy-ins/);
+  assert.throws(() => run(s, step('out', -1)), /no buy-outs/);
+  assert.throws(() => apply(s, step('in', 1), { host: false, playerId: 'p1' }, 0), /Only a banker/);
+});
+
+test('games from before the counters carry on with the same totals', () => {
+  let s = run(newGame(), { type: 'add', name: 'Ann' }, { type: 'add', name: 'Bo' });
+  s = run(s, { type: 'bank', id: 'p1', by: 1 }, { type: 'buyin', id: 'p1', by: 1, amount: 10000 });
+  assert.deepEqual(s.players[0].bought[1], { paid: 5000, bank: 5000 });
+  assert.deepEqual([buyIns(s, s.players[0]), buyOuts(s, s.players[0]), inPlay(s)], [2, 1, 25000]);
+  s = run(s, { type: 'adjust', id: 'p1', what: 'in', by: -1 });
+  assert.deepEqual([buyIns(s, s.players[0]), inPlay(s)], [1, 20000]);
 });
 
 test('nobody can bank until enough chips are on the table', () => {
