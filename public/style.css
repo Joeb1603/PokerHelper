@@ -42,10 +42,18 @@ ul,ol{list-style:none;margin:0;padding:0}
 .players li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 0;border-top:1px solid var(--line)}
 .players .who{flex:1 1 130px}.who b{display:block;font-size:19px;line-height:1.2;overflow-wrap:anywhere}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
+.name{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}.name button{flex:none;min-height:36px;padding:4px 12px;font-size:15px}
+#players{container-type:inline-size}
 .counter{display:grid;grid-template-columns:44px minmax(30px,auto) 44px;align-items:center;text-align:center;font-size:14px;line-height:1.2}
 .counter span{grid-column:1/-1;padding-bottom:3px}.counter b{font:400 22px/1 var(--slab)}
 .paper .counter button{min-height:44px;padding:0;font-size:24px;line-height:1;background:var(--green);color:var(--cream)}
 .players .acts{align-items:end}.players .acts>button{padding-inline:14px;min-height:44px}
+@container (max-width:500px){
+  .players .acts{display:contents}
+  .players .who{flex:1 1 calc(100% - 160px);min-width:0}
+  .players .counter{flex:1 1 calc(50% - 12px);grid-template-columns:44px minmax(26px,52px) 44px}
+  .players .counter:last-child:not(:nth-child(2)){justify-content:end}
+}
 .add{display:flex;gap:8px;padding-top:12px;border-top:1px solid var(--line)}.add button{flex:none}
 .note{color:#6b4148}.err{color:#b01229;font-weight:600;min-height:1.45em}
 .mine .big{font:400 44px/1 var(--slab);margin:6px 0 2px}
