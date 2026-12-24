@@ -1,4 +1,5 @@
 import { newGame, apply, clock, results, stackValue, countValue, profitOf, bankedBy, boughtBy, buyInUnit, buyIns, buyOuts, isBanker, isBankChip, upgrade } from './game.js';
+import { drawTips } from './tips.js';
 import qrcode from './qrcode.js';
 import { MODE } from './config.js';
 
@@ -166,7 +167,8 @@ function render() {
     drawn.clear();
     $('main').innerHTML = `<section class="clock" id="clock" aria-label="Timer">${clockSvg}<p id="t-end"></p><div class="controls" id="controls"></div></section>
 <div class="stack"><section class="paper mine" id="mine" hidden></section><section class="paper" id="players"></section></div>
-<section class="guide" id="guide"></section><section class="guide" id="rules"></section><section class="paper" id="order"></section>`;
+<section class="guide" id="guide"></section><section class="guide" id="rules"></section><section class="paper" id="order"></section><section class="paper" id="tips"></section>`;
+    drawTips($('tips'));
   }
   // The longer the player list, the more of the chip guide and rules move out from under it.
   $('main').className = `table ${you.host ? 'host' : 'guest'} ${s.players.length > 5 ? 'many' : s.players.length > 3 ? 'some' : 'few'}`;

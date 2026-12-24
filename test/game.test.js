@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newGame, apply, results, stackValue, clock, upgrade, bankedBy, boughtBy, buyIns, buyOuts, inPlay, countValue } from '../public/game.js';
+import { STYLES, HANDS, share } from '../public/tips.js';
 
 const H = { host: true, playerId: null };
 const run = (s, ...ops) => ops.reduce((g, op) => apply(g, op, H, 0), s);
@@ -150,4 +151,14 @@ test('bank chips are left out of the count, and a running game picks that up', (
   assert.equal(save(({ bank, ...c }) => c).chips[4].bank, true); // an older page doesn't send it
   assert.equal(countValue(save((c) => ({ ...c, bank: false })), { c5: 2 }), 10000);
   assert.throws(() => save((c) => ({ ...c, stack: 1 })), /bank only/);
+});
+
+test('each playing style adds hands to the one before', () => {
+  assert.equal(HANDS.length, 169);
+  assert.equal(HANDS.reduce((t, h) => t + h.ways, 0), 1326);
+  const pct = STYLES.map((_, i) => Math.round(share(i) * 100));
+  assert.ok(pct[0] >= 8 && pct[0] < pct[1] && pct[1] < pct[2] && pct[2] < pct[3] && pct[3] < 90, String(pct));
+  // The first style to play a hand is recorded, so check that no looser style's list drops it.
+  const least = (st, k, hi) => 'AKQJT98765432'.indexOf(st[k][hi] ?? ' ');
+  STYLES.slice(1).forEach((st, i) => { for (const k of ['suited', 'off']) for (const hi in STYLES[i][k]) assert.ok(least(st, k, hi) >= least(STYLES[i], k, hi), `${st.name} ${k} ${hi}`); });
 });

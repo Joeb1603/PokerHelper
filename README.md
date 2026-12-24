@@ -22,4 +22,5 @@ Either way the site is at `https://poker.joe-bainbridge.com` and `https://pokerh
 
 - `public/game.js`: the rules and maths, shared by the page and the server. Default chips are at the top.
 - `public/app.js`: the screens.
+- `public/tips.js`: the Tips section, with hand rankings and opening hands.
 - `src/worker.js`: the rooms. Each one is a Durable Object that deletes itself after 3 days with no changes.
