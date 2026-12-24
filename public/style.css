@@ -94,7 +94,8 @@ dialog form,.col{display:grid;gap:14px}
 .tick{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer}.tick input{width:28px;min-height:28px;margin:0;flex:none;accent-color:var(--green)}
 .opt{border-top:1px solid var(--line);padding-top:6px}.opt:not(:has(:checked)) .fields{display:none}
 .chipset li{display:grid;grid-template-columns:52px minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) 48px;gap:8px;align-items:end;padding:6px 0;font-size:15px}
-.chipset button{padding:0}
+.chipset button{padding:0}.chipset .tick{grid-column:2/-1;min-height:44px}
+.guide small{display:block;font-size:14px;font-weight:600}.guide .bank{margin-top:8px}
 .join{display:grid;justify-items:center;gap:10px;text-align:center}
 .join svg{width:min(400px,72vw,46vh);height:auto;background:#fff;border-radius:12px}
 .join .big{font:400 60px/1 var(--slab);letter-spacing:.08em;color:var(--green)}
@@ -104,7 +105,7 @@ dialog form,.col{display:grid;gap:14px}
 
 @media(min-width:1200px){.some{grid-template:"clock side" auto "clock rules" auto "guide rules" auto "order order" auto/minmax(0,1fr) minmax(0,1.05fr)}}
 @media(min-width:761px){
-  .chipset button{order:1}
+  .chipset button{order:1}.chipset .tick{order:2}
   .few .rules{gap:10px 28px}
   :is(.some,.many) .clock svg{width:min(100%,540px,54vh)}:is(.some,.many) .clock{gap:10px}
   :is(.some,.many) #guide h2{display:none}:is(.some,.many) #guide .head{justify-content:center}

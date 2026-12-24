@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, apply, results, stackValue, clock, upgrade, bankedBy, boughtBy, buyIns, buyOuts, inPlay } from '../public/game.js';
+import { newGame, apply, results, stackValue, clock, upgrade, bankedBy, boughtBy, buyIns, buyOuts, inPlay, countValue } from '../public/game.js';
 
 const H = { host: true, playerId: null };
 const run = (s, ...ops) => ops.reduce((g, op) => apply(g, op, H, 0), s);
@@ -63,7 +63,7 @@ test('the default buy-in is 10,000 and blinds stay at 50 / 100', () => {
 
 test('top-ups come off profit, banked chips count towards it and leave play', () => {
   let s = run(newGame(), { type: 'add', name: 'Ann' }, { type: 'add', name: 'Bo' }, { type: 'buyin', id: 'p2', by: 1, amount: 5000 }, { type: 'bank', id: 'p1', by: 1 });
-  s = run(s, { type: 'count', id: 'p1', count: { c5: 3 } }, { type: 'count', id: 'p2', count: { c4: 5 } });
+  s = run(s, { type: 'count', id: 'p1', count: { c4: 15 } }, { type: 'count', id: 'p2', count: { c4: 5 } });
   const r = results(s);
   assert.deepEqual(r.rows.map((x) => [x.name, x.profit]), [['Ann', 10000], ['Bo', -10000]]);
   assert.equal(r.expected, 20000);
@@ -94,7 +94,7 @@ test('a game saved by the first version still opens', () => {
   assert.equal(boughtBy(s.players[0]), 20000);
   assert.equal(s.settings.bankAt, 20000);
   assert.equal(upgrade({ ...old, settings: { ...old.settings, levelMin: 15 } }).settings.levelMin, 15);
-  assert.equal(results(run(s, { type: 'count', id: 'p1', count: { c5: 4 } })).rows[0].profit, 0);
+  assert.equal(results(run(s, { type: 'count', id: 'p1', count: { c4: 20 } })).rows[0].profit, 0);
 });
 
 test('counters move profit by one unit each way and stop at zero', () => {
@@ -104,7 +104,7 @@ test('counters move profit by one unit each way and stop at zero', () => {
   s = run(s, step('in', 1), step('in', 1), step('out', 1));
   const p = s.players[0];
   assert.deepEqual([buyIns(s, p), buyOuts(s, p), boughtBy(p), bankedBy(p), inPlay(s)], [2, 1, 20000, 5000, 25000]);
-  s = run(s, { type: 'count', id: 'p1', count: { c5: 4 } });
+  s = run(s, { type: 'count', id: 'p1', count: { c4: 20 } });
   assert.equal(results(s).rows[0].profit, 5000); // 20,000 left + 5,000 out - 20,000 bought
   s = run(s, step('in', -1));
   assert.equal(results(s).rows[0].profit, 10000); // a correction keeps the count
@@ -131,4 +131,23 @@ test('nobody can bank until enough chips are on the table', () => {
   s = run(s, { type: 'add', name: 'Bo' }, bank);
   assert.equal(inPlay(s), 15000);
   assert.throws(() => run(s, bank));
+});
+
+test('bank chips are left out of the count, and a running game picks that up', () => {
+  const count = (c) => ({ type: 'count', id: 'p1', count: c });
+  let s = run(newGame(), { type: 'add', name: 'Ann' }, { type: 'add', name: 'Bo' }, { type: 'bank', id: 'p1', by: 1 });
+  s = run(s, count({ c4: 5, c5: 1 })); // the 5,000 bought out is not counted twice
+  assert.equal(results(s).rows[0].chips, 5000);
+  assert.equal(results(s).rows[0].profit, 0);
+
+  const v3 = { ...s, v: 3, chips: s.chips.map(({ bank, ...c }) => c) };
+  assert.equal(upgrade(v3).chips[4].bank, true);
+  assert.deepEqual(upgrade(v3).players, v3.players);
+  const counted = { ...v3, players: v3.players.map((p) => ({ ...p, count: { c5: 1 } })) };
+  assert.ok(!upgrade(counted).chips[4].bank); // blues already counted as chips stay chips
+
+  const save = (f) => run(s, { type: 'settings', settings: s.settings, chips: s.chips.map(f) });
+  assert.equal(save(({ bank, ...c }) => c).chips[4].bank, true); // an older page doesn't send it
+  assert.equal(countValue(save((c) => ({ ...c, bank: false })), { c5: 2 }), 10000);
+  assert.throws(() => save((c) => ({ ...c, stack: 1 })), /bank only/);
 });

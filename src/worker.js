@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { newGame, apply, addPlayer } from '../public/game.js';
+import { newGame, apply, addPlayer, upgrade } from '../public/game.js';
 
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so no accidental words
 const KEEP_MS = 3 * 24 * 60 * 60 * 1000; // rooms delete themselves after 3 quiet days
@@ -33,7 +33,10 @@ export default {
 export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => { this.room = await ctx.storage.get('room'); });
+    ctx.blockConcurrencyWhile(async () => { 
+      this.room = await ctx.storage.get('room');
+      if (this.room) this.room.state = upgrade(this.room.state);
+    });
   }
 
   async save() {

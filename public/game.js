@@ -8,16 +8,17 @@ export const MAX_PLAYERS = 24;
 
 export function newGame() {
   return {
-    v: 3,
+    v: 4,
     // levelMin 0 keeps the blinds fixed. At bankAt a player buys out bankAmount at a time. bankAt 0 turns that off.
     // Below rebuyUnder a player can buy in for topUp more, as many times as they like.
     settings: { gameMin: 120, levelMin: 0, blind: 50, rebuyUnder: 5000, topUp: 5000, bankAt: 20000, bankAmount: 5000, price: 0, symbol: '£' },
+    // A chip marked `bank` only marks a buy-out. It is never bet, and never counted at the end.
     chips: [
       { id: 'c1', name: 'Green', color: '#2f9a48', value: 50, stack: 10 },
       { id: 'c2', name: 'Black', color: '#1d1b1f', value: 100, stack: 5 },
       { id: 'c3', name: 'Red', color: '#c21f2b', value: 500, stack: 8 },
       { id: 'c4', name: 'White', color: '#f7f5ee', value: 1000, stack: 5 },
-      { id: 'c5', name: 'Blue', color: '#2140a8', value: 5000, stack: 0 },
+      { id: 'c5', name: 'Blue', color: '#2140a8', value: 5000, stack: 0, bank: true },
     ],
     players: [],
     timer: { running: false, elapsed: 0, startedAt: 0 },
@@ -28,7 +29,14 @@ export function newGame() {
 
 // Brings a game saved by an earlier version up to date. Anything the host had changed is kept.
 export function upgrade(s) {
-  if (s.v >= 3) return s;
+  if (s.v < 3) s = fromCounts(s);
+  if (s.v >= 4) return s;
+  // Blue became the bank marker, unless a game had already counted blues as chips.
+  const marks = (c) => c.id === 'c5' && !c.stack && s.settings.bankAt && c.value === s.settings.bankAmount && !s.players.some((p) => p.count?.c5);
+  return { ...s, v: 4, chips: s.chips.map((c) => (marks(c) ? { ...c, bank: true } : c)) };
+}
+
+function fromCounts(s) {
   const fresh = newGame(), o = s.settings;
   const old = [o.gameMin, o.levelMin, o.blind, o.rebuyUnder, o.bankAt, o.bankAmount, ...s.chips.map((c) => `${c.value}x${c.stack}`)].join();
   const untouched = !s.players.some((p) => p.count)
@@ -69,8 +77,10 @@ export const buyIns = (s, p) => round2(sum(p.bought.slice(1).map(cost)) / buyInU
 export const buyOuts = (s, p) => round2(bankedBy(p) / s.settings.bankAmount);
 const bankLeft = (p) => round2(bankedBy(p) - sum(p.bought.map((b) => b.bank)));
 
+// With buy-outs off and none taken there is no bank, so its chips are ordinary ones.
+export const isBankChip = (s, c) => !!c.bank && (s.settings.bankAt > 0 || s.players.some((p) => p.banked.length > 0));
 export const stackValue = (s) => round2(s.chips.reduce((t, c) => t + c.value * c.stack, 0));
-export const countValue = (s, count) => round2(s.chips.reduce((t, c) => t + c.value * (count?.[c.id] || 0), 0));
+export const countValue = (s, count) => round2(s.chips.reduce((t, c) => t + (isBankChip(s, c) ? 0 : c.value * (count?.[c.id] || 0)), 0));
 
 // Everything bought and not banked: the chips that should be on the table.
 export const inPlay = (s) => round2(s.players.reduce((t, p) => t + boughtBy(p) - bankedBy(p), 0));
@@ -280,7 +290,7 @@ export function apply(state, op, who, now) {
       if (op.count === null) p.count = null;
       else {
         p.count = {};
-        for (const c of s.chips) p.count[c.id] = whole(op.count?.[c.id] ?? 0, 0, 9999, `${c.name} chips`);
+        for (const c of s.chips) p.count[c.id] = isBankChip(s, c) ? 0 : whole(op.count?.[c.id] ?? 0, 0, 9999, `${c.name} chips`);
         log(s, now, `${p.name} counted ${countValue(s, p.count)} in chips`);
       }
       s.players.forEach((o) => { o.draw = 0; });
@@ -308,14 +318,17 @@ export function apply(state, op, who, now) {
         symbol: text(o.symbol, 3) || '£',
       };
       if (!Array.isArray(op.chips) || !op.chips.length || op.chips.length > 10) fail('Use between 1 and 10 chip colours.');
-      const ids = new Set();
+      const ids = new Set(), was = s.chips;
       s.chips = op.chips.map((c) => {
         const name = text(c.name, 14) || fail('Every chip needs a colour name.');
         if (!/^#[0-9a-f]{6}$/i.test(c.color)) fail(`Pick a colour for the ${name} chip.`);
         let id = /^c\d{1,6}$/.test(c.id) && !ids.has(c.id) ? c.id : null;
         while (!id || ids.has(id)) id = 'c' + (100 + s.nextId++);
         ids.add(id);
-        return { id, name, color: c.color, value: round2(num(c.value, 0.01, 1000000, `${name} value`)), stack: whole(c.stack || 0, 0, 500, `${name} per buy-in`) };
+        // Pages opened before bank chips existed don't send `bank`, so leave it as it was.
+        const bank = !!(c.bank ?? was.find((x) => x.id === id)?.bank), stack = whole(c.stack || 0, 0, 500, `${name} per buy-in`);
+        if (bank && stack) fail(`${name} is bank only, so it can't be in the starting stack.`);
+        return { id, name, color: c.color, value: round2(num(c.value, 0.01, 1000000, `${name} value`)), stack, bank };
       });
       if (!stackValue(s)) fail('A buy-in needs at least one chip in it.');
       // Starting stacks follow a changed buy-in. Later top-ups stay as they were.

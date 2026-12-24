@@ -1,4 +1,4 @@
-import { newGame, apply, clock, results, stackValue, countValue, profitOf, bankedBy, boughtBy, buyInUnit, buyIns, buyOuts, isBanker, upgrade } from './game.js';
+import { newGame, apply, clock, results, stackValue, countValue, profitOf, bankedBy, boughtBy, buyInUnit, buyIns, buyOuts, isBanker, isBankChip, upgrade } from './game.js';
 import qrcode from './qrcode.js';
 import { MODE } from './config.js';
 
@@ -207,12 +207,13 @@ ${s.players.length ? `<p class="note" style="margin:12px 0 8px">Already playing?
 <ul class="players">${s.players.map((p) => `<li><span class="who"><span class="name"><b>${esc(p.name)}</b>${you.host ? `<button data-do="edit" data-id="${p.id}" id="e-${p.id}" aria-label="Edit ${esc(p.name)}">Edit</button>` : ''}</span><span class="note">${banker ? '' : `${plural(buyIns(s, p), 'buy-in')}${o.bankAt || p.banked.length ? `, ${plural(buyOuts(s, p), 'buy-out')}` : ''}<br>`}${totals(p)}${p.count ? `, counted ${fmt(countValue(s, p.count))}` : ''}${p.banker ? ', banker' : ''}</span></span>${banker ? `<span class="acts">${you.host ? `<button data-do="count" data-id="${p.id}" id="c-${p.id}" aria-label="Count chips for ${esc(p.name)}">Count chips</button>` : ''}${counter(p, 'in', 'Buy-ins', buyIns(s, p))}${o.bankAt || p.banked.length ? counter(p, 'out', 'Buy-outs', buyOuts(s, p)) : ''}</span>` : ''}</li>`).join('')}</ul>
 ${you.host ? '<form data-form="add" class="add"><input id="add-name" maxlength="20" placeholder="Add a player" aria-label="Player name" autocomplete="off"><button class="go">Add</button></form>' : s.players.length ? '' : '<p class="note">Nobody has sat down yet.</p>'}`);
 
+  const banks = s.chips.filter((c) => isBankChip(s, c)), bankNames = banks.map((c) => esc(c.name)).join(' and ');
   put('guide', `<div class="head"><h2>What the chips are worth</h2><p>Starting stack: ${s.chips.filter((c) => c.stack).map((c) => `${c.stack} ${esc(c.name.toLowerCase())}`).join(', ')}</p></div>
-<ul>${s.chips.map((c) => `<li>${chipSvg(c)}<span><b>${fmt(c.value)}</b>${esc(c.name)}</span></li>`).join('')}</ul>`);
+<ul>${s.chips.map((c) => `<li>${chipSvg(c)}<span><b>${fmt(c.value)}</b>${esc(c.name)}${isBankChip(s, c) ? '<small>Bank only</small>' : ''}</span></li>`).join('')}</ul>${banks.length ? `<p class="bank">${bankNames} chips are for the bank only, not for betting.</p>` : ''}`);
 
   put('rules', `<h2>House rules</h2><ol class="rules">${[
     `${o.rebuyUnder ? `Under ${fmt(o.rebuyUnder)}? You can buy` : 'You can buy'} in for ${fmt(unit)}. ${stacks > 1 && Number.isInteger(stacks) ? `If you’re out, buy in ${stacks === 2 ? 'twice' : `${stacks} times`} for ${fmt(stack)}. ` : ''}Do it as often as you like.`,
-    o.bankAt && `On ${fmt(o.bankAt)} or more? Buy out ${fmt(o.bankAmount)} at a time until you’re under. It counts towards your profit.`,
+    o.bankAt && `On ${fmt(o.bankAt)} or more? Buy out ${fmt(o.bankAmount)} at a time until you’re under. ${banks.length ? `Swap it for ${bankNames.toLowerCase()} chips, which you keep but never bet.` : 'It counts towards your profit.'}`,
     o.levelMin ? `Blinds start at ${fmt(o.blind)} / ${fmt(o.blind * 2)} and go up every ${o.levelMin} minutes.` : `Blinds stay at ${fmt(o.blind)} / ${fmt(o.blind * 2)} all game.`,
     'When time runs out, play three more hands, then count up. Your profit is chips left, plus buy-outs, minus everything you bought. Most profit picks a present first.',
   ].filter(Boolean).map((x) => `<li>${x}</li>`).join('')}</ol>`);
@@ -305,9 +306,9 @@ dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 dlg.addEventListener('close', () => document.body.append($('toast')));
 
 function countDialog(id) {
-  const s = store.state, p = s.players.find((x) => x.id === id);
-  show(`<form data-form="count" data-id="${id}"><h2 id="dlg-title">${id === store.you.playerId ? 'Count your chips' : `Count ${esc(p.name)}’s chips`}</h2><p class="note">How many of each colour?</p>
-<ul class="counts">${s.chips.map((c) => `<li>${chipSvg(c)}<span class="nm"><b>${esc(c.name)}</b><span class="note" data-sub="${c.id}"></span></span><span class="step"><button type="button" data-do="step" data-by="-1" data-for="n-${c.id}" aria-label="One fewer ${esc(c.name)}">−</button><input id="n-${c.id}" data-chip="${c.id}" type="number" inputmode="numeric" min="0" max="9999" step="1" value="${p.count?.[c.id] || ''}" placeholder="0" aria-label="${esc(c.name)} chips"><button type="button" data-do="step" data-by="1" data-for="n-${c.id}" aria-label="One more ${esc(c.name)}">+</button></span></li>`).join('')}</ul>
+  const s = store.state, p = s.players.find((x) => x.id === id), banks = s.chips.filter((c) => isBankChip(s, c));
+  show(`<form data-form="count" data-id="${id}"><h2 id="dlg-title">${id === store.you.playerId ? 'Count your chips' : `Count ${esc(p.name)}’s chips`}</h2><p class="note">How many of each colour?${banks.length ? ` Leave out ${banks.map((c) => esc(c.name.toLowerCase())).join(' and ')} chips, because buy-outs are already added.` : ''}</p>
+<ul class="counts">${s.chips.filter((c) => !banks.includes(c)).map((c) => `<li>${chipSvg(c)}<span class="nm"><b>${esc(c.name)}</b><span class="note" data-sub="${c.id}"></span></span><span class="step"><button type="button" data-do="step" data-by="-1" data-for="n-${c.id}" aria-label="One fewer ${esc(c.name)}">−</button><input id="n-${c.id}" data-chip="${c.id}" type="number" inputmode="numeric" min="0" max="9999" step="1" value="${p.count?.[c.id] || ''}" placeholder="0" aria-label="${esc(c.name)} chips"><button type="button" data-do="step" data-by="1" data-for="n-${c.id}" aria-label="One more ${esc(c.name)}">+</button></span></li>`).join('')}</ul>
 <div class="foot"><p class="sum" id="sum" style="flex:1 1 200px"></p>${p.count ? '<button type="button" data-do="uncount" data-id="' + id + '">Clear count</button>' : ''}<button type="button" data-do="close">Cancel</button><button class="go">Save count</button></div></form>`);
   sumCount(id);
 }
@@ -327,7 +328,7 @@ function editDialog(id) {
 <div class="foot"><button type="button" data-do="close">Cancel</button><button class="go">Save name</button></div></form>`);
 }
 
-const chipRow = (c) => `<li data-id="${esc(c.id)}"><input type="color" value="${c.color}" aria-label="Chip colour"><label>Colour name<input data-k="name" maxlength="14" value="${esc(c.name)}" autocomplete="off"></label><button type="button" data-do="dropchip" aria-label="Remove this chip">✕</button><label>Worth<input data-k="value" type="number" inputmode="decimal" min="0.01" step="any" value="${c.value}"></label><label>Starting<input data-k="stack" type="number" inputmode="numeric" min="0" step="1" value="${c.stack}"></label></li>`;
+const chipRow = (c) => `<li data-id="${esc(c.id)}"><input type="color" value="${c.color}" aria-label="Chip colour"><label>Colour name<input data-k="name" maxlength="14" value="${esc(c.name)}" autocomplete="off"></label><button type="button" data-do="dropchip" aria-label="Remove this chip">✕</button><label>Worth<input data-k="value" type="number" inputmode="decimal" min="0.01" step="any" value="${c.value}"></label><label>Starting<input data-k="stack" type="number" inputmode="numeric" min="0" step="1" value="${c.stack}"></label><label class="tick"><input data-bank type="checkbox" ${c.bank ? 'checked' : ''}>Bank only, not for betting</label></li>`;
 function settingsDialog() {
   const { settings: o, chips } = store.state;
   const field = (id, label, v, more = '') => `<label>${label}<input id="set-${id}" type="number" min="0" step="any" inputmode="decimal" value="${v}" ${more}></label>`;
@@ -340,7 +341,7 @@ function settingsDialog() {
 <div class="foot"><button type="button" data-do="close">Cancel</button><button class="go">Save</button></div></form>`);
   sumSettings();
 }
-const readChips = () => [...$('chipset').children].map((li) => ({ id: li.dataset.id, color: li.querySelector('[type=color]').value, ...Object.fromEntries([...li.querySelectorAll('[data-k]')].map((i) => [i.dataset.k, i.value])) }));
+const readChips = () => [...$('chipset').children].map((li) => ({ id: li.dataset.id, color: li.querySelector('[type=color]').value, bank: li.querySelector('[data-bank]').checked, ...Object.fromEntries([...li.querySelectorAll('[data-k]')].map((i) => [i.dataset.k, i.value])) }));
 const sumSettings = () => { $('setsum').textContent = `Everyone starts with ${fmt(readChips().reduce((t, c) => t + c.value * c.stack, 0))}`; };
 
 function inviteDialog() {
