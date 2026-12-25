@@ -374,7 +374,8 @@ function sumCount(id) {
 }
 
 // The password itself never leaves this device. The server gets a key made from it, which it hashes again.
-const passField = '<label>Password, if you want one<input id="pass" type="password" maxlength="64" autocomplete="new-password"></label><p class="note">It stops anyone else picking your name, and gets you back in from another phone. Don’t use one from anywhere else.</p>';
+const passInput = (label, fill) => `<div><label for="pass">${label}</label><div class="pw"><input id="pass" type="password" maxlength="64" autocomplete="${fill}" autocapitalize="off" autocorrect="off" spellcheck="false"><button type="button" data-do="peek" aria-label="Show password">Show</button></div></div>`;
+const passField = passInput('Password, if you want one', 'new-password') + '<p class="note">It stops anyone else picking your name, and gets you back in from another phone. Don’t use one from anywhere else.</p>';
 async function keyFrom(password, salt) {
   const enc = new TextEncoder(), raw = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 200000 }, raw, 256);
@@ -391,7 +392,7 @@ function startDialog() {
 }
 function unlockDialog(id) {
   const { name } = store.state.players.find((p) => p.id === id);
-  show(`<form data-form="unlock" data-id="${id}" data-who><h2 id="dlg-title">Are you ${esc(name)}?</h2><label>Password<input id="pass" type="password" maxlength="64" autocomplete="off"></label><p class="err" role="alert"></p><p class="note">Forgotten it? The host can remove it with the Edit button by your name.</p>
+  show(`<form data-form="unlock" data-id="${id}" data-who><h2 id="dlg-title">Are you ${esc(name)}?</h2>${passInput('Password', 'off')}<p class="err" role="alert"></p><p class="note">Forgotten it? The host can remove it with the Edit button by your name.</p>
 <div class="foot"><button type="button" data-do="who">Back</button><button class="go">That’s me</button></div></form>`);
   $('pass').focus();
 }
@@ -478,6 +479,13 @@ const actions = {
   banker: (d) => { if (store.op({ type: 'banker', id: d.id, on: !!d.on })) dlg.close(); },
   remove: (d) => { if (store.op({ type: 'remove', id: d.id })) dlg.close(); },
   password: passwordDialog,
+  peek: (d, el) => {
+    const show = $('pass').type === 'password';
+    $('pass').type = show ? 'text' : 'password';
+    el.textContent = show ? 'Hide' : 'Show';
+    el.setAttribute('aria-label', `${el.textContent} password`);
+    $('pass').focus();
+  },
   unlock: (d) => { if (store.send({ t: 'lock', id: d.id })) dlg.close(); },
   claim: (d) => store.locked[d.id] ? unlockDialog(d.id) : store.send({ t: 'sit', id: d.id, takeOver: 'confirm' in d }),
   who: whoDialog,
