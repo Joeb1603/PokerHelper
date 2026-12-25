@@ -226,3 +226,17 @@ test('a game running before breaks existed keeps its clock', () => {
   const s = upgrade(v4, 0);
   assert.equal(run(s, { type: 'settings', settings, chips: s.chips }).settings.breakEvery, 60); // sent by an older page
 });
+
+test('the host can lengthen or shorten the break that is on', () => {
+  const by = (s, min, m) => apply(s, { type: 'breakTime', min }, H, m * M);
+  let s = by(by(playing(), 1, 61), 1, 61); // the hourly break, 4 minutes left
+  assert.deepEqual([clock(s, 61 * M).breakLeft, clock(s, 66 * M).onBreak, clock(s, 68 * M).t], [6 * M, true, 61 * M]);
+  assert.equal(s.settings.breakMin, 5);
+  s = by(s, -1, 62);
+  assert.equal(clock(s, 62 * M).breakLeft, 4 * M);
+  s = by(s, -1, 65.5); // under a minute left, so play starts
+  assert.deepEqual([clock(s, 65.5 * M).onBreak, clock(s, 66.5 * M).t], [false, 61 * M]);
+  assert.throws(() => by(s, 1, 66), /already over/);
+  assert.throws(() => by(playing(), 60, 61), /An hour/);
+  assert.throws(() => apply(playing(), { type: 'breakTime', min: 1 }, { host: false, playerId: 'p1' }, 61 * M), /Only the host/);
+});

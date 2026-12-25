@@ -189,7 +189,7 @@ function render() {
 
   put('controls', !you.host ? '' : over
     ? '<button data-do="extend" id="b-extend" class="go">Play 15 more minutes</button><button data-do="resetTimer" data-confirm="Tap again to reset" id="b-reset">Reset timer</button>'
-    : c.onBreak ? `<button data-do="break" id="b-break" class="go">End break</button><button data-do="${s.timer.running ? 'pause' : 'start'}" id="b-run">${s.timer.running ? 'Pause break' : 'Resume break'}</button>`
+    : c.onBreak ? `<button data-do="break" id="b-break" class="go">End break</button><button data-do="${s.timer.running ? 'pause' : 'start'}" id="b-run">${s.timer.running ? 'Pause break' : 'Resume break'}</button>${[-1, 1].map((m) => `<button data-do="breakTime" data-min="${m}" id="b-break-${m < 0 ? 'less' : 'more'}">${signed(m)} min</button>`).join('')}`
     : `<button data-do="${s.timer.running ? 'pause' : 'start'}" id="b-run" class="go">${s.timer.running ? 'Pause' : s.timer.elapsed ? 'Resume' : 'Start timer'}</button>
 ${[-1, 1].map((d) => d * (o.levelMin ? 1 : 5)).map((m) => `<button data-do="nudge" data-min="${m}" id="b-${m < 0 ? 'less' : 'more'}">${signed(m)} min</button>`).join('')}
 ${s.timer.running || c.t ? '<button data-do="break" data-on="1" id="b-break">Start a break</button>' : ''}
@@ -199,7 +199,7 @@ ${o.levelMin ? '<button data-do="level" data-by="-1" id="b-back">Back a level</b
   mine.hidden = !code || you.host; // the host's own row has every button already
   if (mine.hidden) { /* nothing to draw */ } else if (me) {
     const profit = me.count && profitOf(me, countValue(s, me.count));
-    put('mine', `<h2>${esc(me.name)}</h2><p class="big">${plural(buyIns(s, me), 'buy-in')}${o.bankAt || me.banked.length ? `<br>${plural(buyOuts(s, me), 'buy-out')}` : ''}</p><p class="note">${fmt(boughtBy(me))} bought with your starting ${fmt(stack)}${money(s, boughtBy(me))}${bankedBy(me) ? `, ${fmt(bankedBy(me))} bought out` : ''}${me.count ? `. You counted ${fmt(countValue(s, me.count))}, so ${signed(profit)}.` : ''}</p>
+    put('mine', `<h2>${esc(me.name)}</h2><p class="big">${plural(buyIns(s, me), 'extra buy-in')}${o.bankAt || me.banked.length ? `<br>${plural(buyOuts(s, me), 'buy-out')}` : ''}</p><p class="note">${fmt(boughtBy(me))} bought with your starting ${fmt(stack)}${money(s, boughtBy(me))}${bankedBy(me) ? `, ${fmt(bankedBy(me))} bought out` : ''}${me.count ? `. You counted ${fmt(countValue(s, me.count))}, so ${signed(profit)}.` : ''}</p>
 <p class="note" style="margin-top:10px">${me.banker ? 'You’re a banker. Use the buttons by each name below.' : `To buy in or out, see ${['the host', ...s.players.filter((p) => p.banker).map((p) => esc(p.name))].join(' or ')}.`}</p>
 <div class="acts"><button data-do="count" data-id="${me.id}" id="m-count" class="go">${c.onBreak ? 'Count up for the break' : me.count ? 'Change my count' : 'Count my chips'}</button></div>`);
   } else {
@@ -219,7 +219,7 @@ ${b.rows.length && !b.waiting.length && b.diff ? `<p class="warn">The counts add
 
   const total = s.players.reduce((t, p) => t + boughtBy(p), 0), banked = s.players.reduce((t, p) => t + bankedBy(p), 0);
   put('players', `<div class="head"><h2>${s.players.length ? plural(s.players.length, 'player') : 'Who’s playing?'}</h2><p class="note">${total ? `${fmt(total - banked)} on the table in total${banked ? `, ${fmt(banked)} bought out` : ''}${money(s, total)}` : `Everyone starts with ${fmt(stack)}${money(s, stack)}`}</p></div>
-<ul class="players">${s.players.map((p) => `<li><span class="who"><span class="name"><b>${esc(p.name)}</b>${you.host ? `<button data-do="edit" data-id="${p.id}" id="e-${p.id}" aria-label="Edit ${esc(p.name)}">Edit</button>` : ''}</span><span class="note">${banker ? '' : `${plural(buyIns(s, p), 'buy-in')}${o.bankAt || p.banked.length ? `, ${plural(buyOuts(s, p), 'buy-out')}` : ''}<br>`}${totals(p)}${p.count ? `, counted ${fmt(countValue(s, p.count))}` : ''}${p.banker ? ', banker' : ''}</span></span>${banker ? `<span class="acts">${you.host ? `<button data-do="count" data-id="${p.id}" id="c-${p.id}" aria-label="Count chips for ${esc(p.name)}">Count chips</button>` : ''}${counter(p, 'in', 'Buy-ins', buyIns(s, p))}${o.bankAt || p.banked.length ? counter(p, 'out', 'Buy-outs', buyOuts(s, p)) : ''}</span>` : ''}</li>`).join('')}</ul>
+<ul class="players">${s.players.map((p) => `<li><span class="who"><span class="name"><b>${esc(p.name)}</b>${you.host ? `<button data-do="edit" data-id="${p.id}" id="e-${p.id}" aria-label="Edit ${esc(p.name)}">Edit</button>` : ''}</span><span class="note">${banker ? '' : `${plural(buyIns(s, p), 'extra buy-in')}${o.bankAt || p.banked.length ? `, ${plural(buyOuts(s, p), 'buy-out')}` : ''}<br>`}${totals(p)}${p.count ? `, counted ${fmt(countValue(s, p.count))}` : ''}${p.banker ? ', banker' : ''}</span></span>${banker ? `<span class="acts">${you.host ? `<button data-do="count" data-id="${p.id}" id="c-${p.id}" aria-label="Count chips for ${esc(p.name)}">Count chips</button>` : ''}${counter(p, 'in', 'Extra buy-ins', buyIns(s, p))}${o.bankAt || p.banked.length ? counter(p, 'out', 'Buy-outs', buyOuts(s, p)) : ''}</span>` : ''}</li>`).join('')}</ul>
 ${you.host ? '<form data-form="add" class="add"><input id="add-name" maxlength="20" placeholder="Add a player" aria-label="Player name" autocomplete="off"><button class="go">Add</button></form>' : s.players.length ? '' : '<p class="note">Nobody has sat down yet.</p>'}`);
 
   const banks = s.chips.filter((c) => isBankChip(s, c)), bankNames = banks.map((c) => esc(c.name)).join(' and ');
@@ -393,6 +393,7 @@ const actions = {
   start: () => store.op({ type: 'start' }),
   pause: () => store.op({ type: 'pause' }),
   break: (d) => store.op({ type: 'break', on: !!d.on }),
+  breakTime: (d) => store.op({ type: 'breakTime', min: Number(d.min) }),
   nudge: (d) => store.op({ type: 'nudge', min: Number(d.min) }),
   level: (d) => store.op({ type: 'level', by: Number(d.by) }),
   extend: () => store.op({ type: 'extend', min: 15 }),

@@ -56,7 +56,7 @@ ul,ol{list-style:none;margin:0;padding:0}
 }
 .add{display:flex;gap:8px;padding-top:12px;border-top:1px solid var(--line)}.add button{flex:none}
 .note{color:#6b4148}.err{color:#b01229;font-weight:600;min-height:1.45em}
-.mine .big{font:400 44px/1 var(--slab);margin:6px 0 2px}
+.mine .big{font:400 clamp(26px,8.8vw,44px)/1.1 var(--slab);margin:6px 0 2px}
 .mine .acts{margin-top:14px;flex-wrap:wrap}.mine .acts button{flex:1 1 160px;min-height:56px}
 
 .guide ul{display:flex;flex-wrap:wrap;justify-content:space-between;gap:14px 16px;margin-top:10px}

@@ -141,7 +141,7 @@ export function clock(s, now) {
   const level = Math.min(levels - 1, Math.floor(t / per));
   const levelEnd = Math.min(total, (level + 1) * per);
   return {
-    onBreak: breakLeft !== null, breakLeft, breakPart: breakLeft === null ? 0 : breakLeft / len, lastBreak,
+    onBreak: breakLeft !== null, breakLeft, breakPart: breakLeft === null ? 0 : Math.min(1, breakLeft / len), lastBreak,
     breakIn: hasBreak ? breakAt - t : null, endsIn: total - t + (breakLeft || 0) + toCome * len,
     t, total, over, level, levels, running: running && !over,
     gameLeft: total - t, levelLeft: levelEnd - t,
@@ -263,6 +263,15 @@ export function apply(state, op, who, now) {
       t.running = true;
       log(s, now, op.on ? 'The host started a break' : 'The host ended the break');
       break;
+    case 'breakTime': { // a longer or shorter break this time only. `done` goes below 0 for a longer one
+      host();
+      const c = clock(s, now), left = c.breakLeft + whole(op.min, -60, 60, 'Minutes') * 60000;
+      if (!c.onBreak) fail('The break is already over.');
+      if (left > 60 * 60000) fail('An hour is the longest break.');
+      freeze();
+      t.break = left > 0 ? { done: s.settings.breakMin * 60000 - left } : null;
+      break;
+    }
     case 'nudge':
       host(); freeze();
       if (s.settings.levelMin) t.elapsed = Math.max(0, t.elapsed - whole(op.min, -60, 60, 'Minutes') * 60000);
