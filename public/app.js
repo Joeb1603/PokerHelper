@@ -1,4 +1,4 @@
-import { newGame, apply, clock, results, stackValue, countValue, profitOf, bankedBy, boughtBy, buyInUnit, buyIns, buyOuts, isBanker, isBankChip, upgrade } from './game.js';
+import { newGame, apply, clock, results, standings, stackValue, countValue, profitOf, bankedBy, boughtBy, buyInUnit, buyIns, buyOuts, isBanker, isBankChip, upgrade } from './game.js';
 import { drawTips } from './tips.js';
 import qrcode from './qrcode.js';
 import { MODE } from './config.js';
@@ -20,9 +20,10 @@ let store = null; // the current game: { state, you, taken, code, online, now(),
 
 function deviceStore() {
   const saved = mem.get('poker-night');
+  if (saved?.state) { saved.state = upgrade(saved.state); mem.set('poker-night', saved); }
   let touched = false, cloud = null, busy = false, dirty = false;
   const s = {
-    state: saved?.state ? upgrade(saved.state) : newGame(), you: { host: true, playerId: null }, taken: [], code: null, online: true,
+    state: saved?.state || newGame(), you: { host: true, playerId: null }, taken: [], code: null, online: true,
     now: () => Date.now(),
     op(op) {
       try { s.state = apply(s.state, op, s.you, Date.now()); } catch (e) { toast(e.message); return false; }
@@ -49,7 +50,7 @@ function deviceStore() {
     const doc = db.doc('games/current');
     const snap = await doc.get();
     const d = snap.exists ? snap.data() : null;
-    if (d && !touched && d.at > (saved?.at || 0)) { s.state = upgrade(JSON.parse(d.json)); render(); }
+    if (d && !touched && d.at > (saved?.at || 0)) { s.state = upgrade(JSON.parse(d.json)); mem.set('poker-night', { at: d.at, state: s.state }); render(); }
     cloud = doc;
     if (touched) push();
   })().catch(() => {});
@@ -166,13 +167,13 @@ function render() {
   if (!$('clock')) {
     drawn.clear();
     $('main').innerHTML = `<section class="clock" id="clock" aria-label="Timer">${clockSvg}<p id="t-end"></p><div class="controls" id="controls"></div></section>
-<div class="stack"><section class="paper mine" id="mine" hidden></section><section class="paper" id="players"></section></div>
+<div class="stack"><section class="paper mine" id="mine" hidden></section><section class="paper" id="break" hidden></section><section class="paper" id="players"></section></div>
 <section class="guide" id="guide"></section><section class="guide" id="rules"></section><section class="paper" id="order"></section><section class="paper" id="tips"></section>`;
     drawTips($('tips'));
   }
   // The longer the player list, the more of the chip guide and rules move out from under it.
   $('main').className = `table ${you.host ? 'host' : 'guest'} ${s.players.length > 5 ? 'many' : s.players.length > 3 ? 'some' : 'few'}`;
-  const stack = stackValue(s), r = results(s), over = clock(s, store.now()).over;
+  const stack = stackValue(s), r = results(s), c = clock(s, store.now()), over = c.over;
   const me = s.players.find((p) => p.id === you.playerId), o = s.settings;
   const banker = isBanker(s, you);
   const unit = buyInUnit(s), stacks = stack / unit;
@@ -188,8 +189,10 @@ function render() {
 
   put('controls', !you.host ? '' : over
     ? '<button data-do="extend" id="b-extend" class="go">Play 15 more minutes</button><button data-do="resetTimer" data-confirm="Tap again to reset" id="b-reset">Reset timer</button>'
+    : c.onBreak ? `<button data-do="break" id="b-break" class="go">End break</button><button data-do="${s.timer.running ? 'pause' : 'start'}" id="b-run">${s.timer.running ? 'Pause break' : 'Resume break'}</button>`
     : `<button data-do="${s.timer.running ? 'pause' : 'start'}" id="b-run" class="go">${s.timer.running ? 'Pause' : s.timer.elapsed ? 'Resume' : 'Start timer'}</button>
 ${[-1, 1].map((d) => d * (o.levelMin ? 1 : 5)).map((m) => `<button data-do="nudge" data-min="${m}" id="b-${m < 0 ? 'less' : 'more'}">${signed(m)} min</button>`).join('')}
+${s.timer.running || c.t ? '<button data-do="break" data-on="1" id="b-break">Start a break</button>' : ''}
 ${o.levelMin ? '<button data-do="level" data-by="-1" id="b-back">Back a level</button><button data-do="level" data-by="1" id="b-next">Next level</button>' : ''}`);
 
   const mine = $('mine');
@@ -198,10 +201,20 @@ ${o.levelMin ? '<button data-do="level" data-by="-1" id="b-back">Back a level</b
     const profit = me.count && profitOf(me, countValue(s, me.count));
     put('mine', `<h2>${esc(me.name)}</h2><p class="big">${plural(buyIns(s, me), 'buy-in')}${o.bankAt || me.banked.length ? `<br>${plural(buyOuts(s, me), 'buy-out')}` : ''}</p><p class="note">${fmt(boughtBy(me))} bought with your starting ${fmt(stack)}${money(s, boughtBy(me))}${bankedBy(me) ? `, ${fmt(bankedBy(me))} bought out` : ''}${me.count ? `. You counted ${fmt(countValue(s, me.count))}, so ${signed(profit)}.` : ''}</p>
 <p class="note" style="margin-top:10px">${me.banker ? 'You’re a banker. Use the buttons by each name below.' : `To buy in or out, see ${['the host', ...s.players.filter((p) => p.banker).map((p) => esc(p.name))].join(' or ')}.`}</p>
-<div class="acts"><button data-do="count" data-id="${me.id}" id="m-count" class="go">${me.count ? 'Change my count' : 'Count my chips'}</button></div>`);
+<div class="acts"><button data-do="count" data-id="${me.id}" id="m-count" class="go">${c.onBreak ? 'Count up for the break' : me.count ? 'Change my count' : 'Count my chips'}</button></div>`);
   } else {
     put('mine', `<h2>Take a seat</h2><form data-form="sit" class="add" style="border:0"><input id="sit-name" maxlength="20" placeholder="Your name" aria-label="Your name" autocomplete="off"><button class="go">Sit down</button></form>
 ${s.players.length ? `<p class="note" style="margin:12px 0 8px">Already playing? Tap your name to get your seat back.</p><div class="acts" style="margin:0">${s.players.map((p) => `<button data-do="claim" data-id="${p.id}" id="claim-${p.id}"${store.taken.includes(p.id) ? ` data-confirm="Tap again if you’re ${esc(p.name)}"` : ''}>${esc(p.name)}</button>`).join('')}</div>` : ''}`);
+  }
+
+  // During a break this invites a count-up. Afterwards the result stays, folded away, until people do their final counts.
+  const b = standings(s, store.now()), board = $('break');
+  board.hidden = over || !(c.onBreak || (b.rows.length && !r.rows.length));
+  if (!board.hidden) {
+    const list = `<ol class="order">${b.rows.map((x) => `<li><span class="rank">${x.rank}</span><span><b>${esc(x.name)}</b><small>${fmt(x.chips)} in chips</small></span><span class="profit">${signed(x.profit)}</span></li>`).join('')}</ol>`;
+    put('break', !c.onBreak ? `<details class="stood"><summary>Who was winning at the break</summary>${list}</details>` : `<h2>Break time</h2><p class="note">Want to see who’s winning? ${me ? 'Count your chips' : code && !you.host ? 'Sit down and count your chips' : `Tap “Count chips” by a name${code ? ', or let people count on their phones' : ''}`}. It’s optional, and it isn’t your final count.</p>
+${b.rows.length && b.waiting.length ? `<p class="note">Not counted: ${b.waiting.map(esc).join(', ')}</p>` : ''}
+${b.rows.length && !b.waiting.length && b.diff ? `<p class="warn">The counts add up to ${fmt(b.counted)}, but ${fmt(b.expected)} should be on the table. That is ${fmt(Math.abs(b.diff))} too ${b.diff > 0 ? 'much' : 'little'}, so check for a miscount or a missed buy-in.</p>` : ''}${b.rows.length ? list : ''}`);
   }
 
   const total = s.players.reduce((t, p) => t + boughtBy(p), 0), banked = s.players.reduce((t, p) => t + bankedBy(p), 0);
@@ -217,6 +230,7 @@ ${you.host ? '<form data-form="add" class="add"><input id="add-name" maxlength="
     `${o.rebuyUnder ? `Under ${fmt(o.rebuyUnder)}? You can buy` : 'You can buy'} in for ${fmt(unit)}. ${stacks > 1 && Number.isInteger(stacks) ? `If you’re out, buy in ${stacks === 2 ? 'twice' : `${stacks} times`} for ${fmt(stack)}. ` : ''}Do it as often as you like.`,
     o.bankAt && `On ${fmt(o.bankAt)} or more? Buy out ${fmt(o.bankAmount)} at a time until you’re under. ${banks.length ? `Swap it for ${bankNames.toLowerCase()} chips, which you keep but never bet.` : 'It counts towards your profit.'}`,
     o.levelMin ? `Blinds start at ${fmt(o.blind)} / ${fmt(o.blind * 2)} and go up every ${o.levelMin} minutes.` : `Blinds stay at ${fmt(o.blind)} / ${fmt(o.blind * 2)} all game.`,
+    o.breakEvery && `Take a ${o.breakMin} minute break every ${o.breakEvery === 60 ? 'hour' : `${o.breakEvery} minutes`}. Counting up then is optional.`,
     'When time runs out, play three more hands, then count up. Your profit is chips left, plus buy-outs, minus everything you bought. Most profit picks a present first.',
   ].filter(Boolean).map((x) => `<li>${x}</li>`).join('')}</ol>`);
 
@@ -242,18 +256,18 @@ function tick() {
   if (!store?.state || !$('ring')) return;
   const c = clock(store.state, store.now());
   const set = (id, v) => { if ($(id).textContent !== v) $(id).textContent = v; };
-  set('t-top', c.over ? 'Time’s up' : c.levels > 1 ? `Level ${c.level + 1} of ${c.levels}` : 'Time left');
-  set('t-main', c.over ? 'Last 3' : mmss(c.levelLeft));
-  $('t-main').setAttribute('font-size', !c.over && c.levelLeft >= 3600000 ? 54 : 68);
-  set('t-blinds', c.over ? '' : `${fmt(c.blinds[0])} / ${fmt(c.blinds[1])}`);
-  set('t-next', c.over ? 'hands, then count up' : c.next ? `Next blinds ${fmt(c.next[0])} / ${fmt(c.next[1])}` : c.levels > 1 ? 'Final level' : 'Blinds, all game');
-  set('t-end', c.over ? 'Play three last hands, then everyone count your chips.' : c.running ? `Game ends at ${time(Date.now() + c.gameLeft)}` : `${c.t ? 'Paused' : 'Not started'}, ${mmss(c.gameLeft)} of play left`);
-  const lit = Math.ceil(c.levelPart * LIGHTS);
+  set('t-top', c.onBreak ? 'Break' : c.over ? 'Time’s up' : c.levels > 1 ? `Level ${c.level + 1} of ${c.levels}` : 'Time left');
+  set('t-main', c.onBreak ? mmss(c.breakLeft) : c.over ? 'Last 3' : mmss(c.levelLeft));
+  $('t-main').setAttribute('font-size', !c.over && (c.onBreak ? c.breakLeft : c.levelLeft) >= 3600000 ? 54 : 68);
+  set('t-blinds', c.onBreak ? 'Grab a drink' : c.over ? '' : `${fmt(c.blinds[0])} / ${fmt(c.blinds[1])}`);
+  set('t-next', c.onBreak ? (c.running ? `Back at ${time(Date.now() + c.breakLeft)}` : 'Paused') : c.over ? 'hands, then count up' : c.next ? `Next blinds ${fmt(c.next[0])} / ${fmt(c.next[1])}` : c.levels > 1 ? 'Final level' : 'Blinds, all game');
+  set('t-end', c.over ? 'Play three last hands, then everyone count your chips.' : c.running ? `${c.breakIn !== null && !c.onBreak ? `Break at ${time(Date.now() + c.breakIn)}. ` : ''}Game ends at ${time(Date.now() + c.endsIn)}` : `${c.t ? 'Paused' : 'Not started'}, ${mmss(c.gameLeft)} of play left`);
+  const lit = Math.ceil((c.onBreak ? c.breakPart : c.levelPart) * LIGHTS);
   if ($('ring').dataset.lit !== String(lit)) {
     $('ring').dataset.lit = lit;
     [...$('ring').children].forEach((g, i) => g.firstChild.classList.toggle('off', i < LIGHTS - lit));
   }
-  const at = c.over ? 'over' : c.level;
+  const at = c.over ? 'over' : c.onBreak ? 'break' : c.level;
   if (heard !== null && at !== heard) {
     if (c.over || c.running) chime(c.over);
     render_later();
@@ -309,9 +323,12 @@ dlg.addEventListener('close', () => document.body.append($('toast')));
 
 function countDialog(id) {
   const s = store.state, p = s.players.find((x) => x.id === id), banks = s.chips.filter((c) => isBankChip(s, c));
-  show(`<form data-form="count" data-id="${id}"><h2 id="dlg-title">${id === store.you.playerId ? 'Count your chips' : `Count ${esc(p.name)}’s chips`}</h2><p class="note">How many of each colour?${banks.length ? ` Leave out ${banks.map((c) => esc(c.name.toLowerCase())).join(' and ')} chips, because buy-outs are already added.` : ''}</p>
-<ul class="counts">${s.chips.filter((c) => !banks.includes(c)).map((c) => `<li>${chipSvg(c)}<span class="nm"><b>${esc(c.name)}</b><span class="note" data-sub="${c.id}"></span></span><span class="step"><button type="button" data-do="step" data-by="-1" data-for="n-${c.id}" aria-label="One fewer ${esc(c.name)}">−</button><input id="n-${c.id}" data-chip="${c.id}" type="number" inputmode="numeric" min="0" max="9999" step="1" value="${p.count?.[c.id] || ''}" placeholder="0" aria-label="${esc(c.name)} chips"><button type="button" data-do="step" data-by="1" data-for="n-${c.id}" aria-label="One more ${esc(c.name)}">+</button></span></li>`).join('')}</ul>
-<div class="foot"><p class="sum" id="sum" style="flex:1 1 200px"></p>${p.count ? '<button type="button" data-do="uncount" data-id="' + id + '">Clear count</button>' : ''}<button type="button" data-do="close">Cancel</button><button class="go">Save count</button></div></form>`);
+  // During a break this is the optional count-up. At any other time it is the final count.
+  const { onBreak, lastBreak } = clock(s, store.now()), type = onBreak ? 'check' : 'count';
+  const had = onBreak ? (p.check?.at === lastBreak ? p.check.count : null) : p.count;
+  show(`<form data-form="count" data-id="${id}" data-type="${type}"><h2 id="dlg-title">${id === store.you.playerId ? 'Count your chips' : `Count ${esc(p.name)}’s chips`}</h2><p class="note">How many of each colour?${banks.length ? ` Leave out ${banks.map((c) => esc(c.name.toLowerCase())).join(' and ')} chips, because buy-outs are already added.` : ''}${onBreak ? ' This is just for the break leaderboard. You’ll count again at the end.' : ''}</p>
+<ul class="counts">${s.chips.filter((c) => !banks.includes(c)).map((c) => `<li>${chipSvg(c)}<span class="nm"><b>${esc(c.name)}</b><span class="note" data-sub="${c.id}"></span></span><span class="step"><button type="button" data-do="step" data-by="-1" data-for="n-${c.id}" aria-label="One fewer ${esc(c.name)}">−</button><input id="n-${c.id}" data-chip="${c.id}" type="number" inputmode="numeric" min="0" max="9999" step="1" value="${had?.[c.id] || ''}" placeholder="0" aria-label="${esc(c.name)} chips"><button type="button" data-do="step" data-by="1" data-for="n-${c.id}" aria-label="One more ${esc(c.name)}">+</button></span></li>`).join('')}</ul>
+<div class="foot"><p class="sum" id="sum" style="flex:1 1 200px"></p>${had ? `<button type="button" data-do="uncount" data-type="${type}" data-id="${id}">Clear count</button>` : ''}<button type="button" data-do="close">Cancel</button><button class="go">Save count</button></div></form>`);
   sumCount(id);
 }
 const readCount = () => Object.fromEntries([...dlg.querySelectorAll('[data-chip]')].map((i) => [i.dataset.chip, Number(i.value) || 0]));
@@ -337,6 +354,7 @@ function settingsDialog() {
   show(`<form data-form="settings" novalidate><h2 id="dlg-title">Chips and settings</h2>
 <div class="opt"><label class="tick"><input id="set-rising" type="checkbox" ${o.levelMin ? 'checked' : ''}>Blinds go up during the game</label><div class="fields">${field('levelMin', 'Every, minutes', o.levelMin || 20)}</div></div>
 <div class="opt"><label class="tick"><input id="set-banking" type="checkbox" ${o.bankAt ? 'checked' : ''}>Big stacks buy out</label><div class="fields">${field('bankAt', 'At this many or more', o.bankAt || 20000)}${field('bankAmount', 'One buy-out is worth', o.bankAmount)}</div></div>
+<div class="opt"><label class="tick"><input id="set-breaks" type="checkbox" ${o.breakEvery ? 'checked' : ''}>Take breaks</label><div class="fields">${field('breakEvery', 'Every, minutes', o.breakEvery || 60)}${field('breakMin', 'Break length, minutes', o.breakMin)}</div></div>
 <ul class="chipset" id="chipset">${chips.map(chipRow).join('')}</ul><div class="acts"><button type="button" data-do="addchip">Add a chip colour</button></div><p class="sum" id="setsum"></p>
 <div class="fields">${field('gameMin', 'Game length, minutes', o.gameMin)}${field('blind', 'Small blind', o.blind)}${field('rebuyUnder', 'Can buy in when under', o.rebuyUnder)}${field('topUp', 'One buy-in is worth', buyInUnit(store.state))}${field('price', 'Price to play, 0 for fun', o.price)}<label>Currency<input id="set-symbol" maxlength="3" value="${esc(o.symbol)}"></label></div>
 <div class="acts" style="flex-wrap:wrap"><button type="button" data-do="resetTimer" data-confirm="Tap again to reset">Reset timer</button><button type="button" data-do="newGame" data-confirm="Tap again to wipe buy-ins and counts">New game, same players</button>${store.code ? '<button type="button" data-do="closeRoom" data-confirm="Tap again to close it for everyone">Close room</button>' : ''}</div>
@@ -374,6 +392,7 @@ function home(msg = '') {
 const actions = {
   start: () => store.op({ type: 'start' }),
   pause: () => store.op({ type: 'pause' }),
+  break: (d) => store.op({ type: 'break', on: !!d.on }),
   nudge: (d) => store.op({ type: 'nudge', min: Number(d.min) }),
   level: (d) => store.op({ type: 'level', by: Number(d.by) }),
   extend: () => store.op({ type: 'extend', min: 15 }),
@@ -384,7 +403,7 @@ const actions = {
   remove: (d) => { if (store.op({ type: 'remove', id: d.id })) dlg.close(); },
   claim: (d) => store.send({ t: 'sit', id: d.id, takeOver: 'confirm' in d }),
   count: (d) => countDialog(d.id),
-  uncount: (d) => { if (store.op({ type: 'count', id: d.id, count: null })) dlg.close(); },
+  uncount: (d) => { if (store.op({ type: d.type, id: d.id, count: null })) dlg.close(); },
   edit: (d) => editDialog(d.id),
   draw: () => {
     const ids = store.state.players.map((p) => p.id);
@@ -438,12 +457,13 @@ document.addEventListener('input', (e) => {
 const forms = {
   add: () => { const i = $('add-name'), name = i.value; if (store.op({ type: 'add', name })) { $('add-name').value = ''; $('add-name').focus(); } },
   sit: () => { const name = $('sit-name').value.trim(); if (name) store.send({ t: 'sit', name }); },
-  count: (d) => { if (store.op({ type: 'count', id: d.id, count: readCount() })) dlg.close(); },
+  count: (d) => { if (store.op({ type: d.type, id: d.id, count: readCount() })) dlg.close(); },
   rename: (d) => { if (store.op({ type: 'rename', id: d.id, name: $('edit-name').value })) dlg.close(); },
   settings: () => {
-    const settings = Object.fromEntries(['gameMin', 'levelMin', 'blind', 'rebuyUnder', 'topUp', 'bankAt', 'bankAmount', 'price', 'symbol'].map((k) => [k, $('set-' + k).value]));
+    const settings = Object.fromEntries(['gameMin', 'levelMin', 'breakEvery', 'breakMin', 'blind', 'rebuyUnder', 'topUp', 'bankAt', 'bankAmount', 'price', 'symbol'].map((k) => [k, $('set-' + k).value]));
     if (!$('set-rising').checked) settings.levelMin = 0;
     if (!$('set-banking').checked) settings.bankAt = 0;
+    if (!$('set-breaks').checked) settings.breakEvery = 0;
     const op = { type: 'settings', settings, chips: readChips() };
     try { apply(store.state, op, store.you, store.now()); } catch (err) { return toast(err.message); } // check before closing
     if (store.op(op)) dlg.close();

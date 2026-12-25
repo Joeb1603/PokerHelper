@@ -6,12 +6,18 @@ const STEPS = [1, 2, 4, 8, 12, 20, 40, 80, 120, 200];
 const blindsAt = (s, level) => { const sb = round2(s.settings.blind * STEPS[Math.min(level, STEPS.length - 1)]); return [sb, round2(sb * 2)]; };
 export const MAX_PLAYERS = 24;
 
+// elapsed is play time, so it stands still during a break. `break` is set when the timer was last touched
+// during one, with how much of it had gone. breakAt is the play time of the next break, and lastBreak
+// that of the latest one. Breaks that come round on their own are worked out by position().
+const newTimer = () => ({ running: false, elapsed: 0, startedAt: 0, break: null, breakAt: null, lastBreak: null });
+
 export function newGame() {
   return {
-    v: 4,
+    v: 5,
     // levelMin 0 keeps the blinds fixed. At bankAt a player buys out bankAmount at a time. bankAt 0 turns that off.
     // Below rebuyUnder a player can buy in for topUp more, as many times as they like.
-    settings: { gameMin: 120, levelMin: 0, blind: 50, rebuyUnder: 5000, topUp: 5000, bankAt: 20000, bankAmount: 5000, price: 0, symbol: '£' },
+    // Every breakEvery minutes of play there is a break of breakMin. breakEvery 0 turns that off.
+    settings: { gameMin: 120, levelMin: 0, breakEvery: 60, breakMin: 5, blind: 50, rebuyUnder: 5000, topUp: 5000, bankAt: 20000, bankAmount: 5000, price: 0, symbol: '£' },
     // A chip marked `bank` only marks a buy-out. It is never bet, and never counted at the end.
     chips: [
       { id: 'c1', name: 'Green', color: '#2f9a48', value: 50, stack: 10 },
@@ -21,16 +27,27 @@ export function newGame() {
       { id: 'c5', name: 'Blue', color: '#2140a8', value: 5000, stack: 0, bank: true },
     ],
     players: [],
-    timer: { running: false, elapsed: 0, startedAt: 0 },
+    timer: newTimer(),
     log: [],
     nextId: 1,
   };
 }
 
 // Brings a game saved by an earlier version up to date. Anything the host had changed is kept.
-export function upgrade(s) {
+export function upgrade(s, now = Date.now()) {
   if (s.v < 3) s = fromCounts(s);
-  if (s.v >= 4) return s;
+  if (s.v < 4) s = withBankChip(s);
+  if (s.v >= 5) return s;
+  // Breaks start from the next full hour of play, so a running game's clock doesn't jump.
+  const { running, elapsed, startedAt } = s.timer, every = 60 * 60000;
+  const t = Math.min(s.settings.gameMin * 60000, Math.max(0, elapsed + (running ? now - startedAt : 0)));
+  return {
+    ...s, v: 5, settings: { ...s.settings, breakEvery: 60, breakMin: 5 },
+    timer: { ...newTimer(), running, elapsed: t, startedAt: now, breakAt: (Math.floor(t / every) + 1) * every },
+  };
+}
+
+function withBankChip(s) {
   // Blue became the bank marker, unless a game had already counted blues as chips.
   const marks = (c) => c.id === 'c5' && !c.stack && s.settings.bankAt && c.value === s.settings.bankAmount && !s.players.some((p) => p.count?.c5);
   return { ...s, v: 4, chips: s.chips.map((c) => (marks(c) ? { ...c, bank: true } : c)) };
@@ -88,16 +105,44 @@ export const inPlay = (s) => round2(s.players.reduce((t, p) => t + boughtBy(p) -
 // What a player is up or down if they hold `chips` now.
 export const profitOf = (p, chips) => round2(chips + bankedBy(p) - boughtBy(p));
 
+const LAST_PLAY = 10 * 60000; // no break this close to the end
+
+// Where the game has got to: play time so far, and the break it is in, if any.
+function position(s, now) {
+  const { running, elapsed, startedAt, lastBreak } = s.timer;
+  const total = s.settings.gameMin * 60000, every = s.settings.breakEvery * 60000, len = s.settings.breakMin * 60000;
+  let run = running ? Math.max(0, now - startedAt) : 0, t = elapsed, last = lastBreak ?? null;
+  let next = every ? s.timer.breakAt ?? t + every : null;
+  if (s.timer.break) {
+    const left = Math.max(0, len - s.timer.break.done);
+    if (run < left || !running) return { t, next, last, len, breakLeft: left - run };
+    run -= left;
+  }
+  for (;;) {
+    while (every && next <= t) next += every;
+    if (!every || next > total - LAST_PLAY || t + run < next) return { t: Math.min(total, t + run), next, last, len, breakLeft: null };
+    run -= next - t;
+    t = last = next;
+    next += every;
+    if (run < len) return { t, next, last, len, breakLeft: len - run };
+    run -= len;
+  }
+}
+
 export function clock(s, now) {
-  const { running, elapsed, startedAt } = s.timer;
+  const { t, next: breakAt, last: lastBreak, len, breakLeft } = position(s, now);
+  const { running } = s.timer, every = s.settings.breakEvery * 60000;
   const total = s.settings.gameMin * 60000;
+  const hasBreak = breakAt !== null && breakAt <= total - LAST_PLAY;
+  const toCome = hasBreak ? Math.floor((total - LAST_PLAY - breakAt) / every) + 1 : 0;
   const per = s.settings.levelMin * 60000 || total;
-  const t = Math.min(total, Math.max(0, elapsed + (running ? now - startedAt : 0)));
   const over = t >= total;
   const levels = Math.ceil(total / per);
   const level = Math.min(levels - 1, Math.floor(t / per));
   const levelEnd = Math.min(total, (level + 1) * per);
   return {
+    onBreak: breakLeft !== null, breakLeft, breakPart: breakLeft === null ? 0 : breakLeft / len, lastBreak,
+    breakIn: hasBreak ? breakAt - t : null, endsIn: total - t + (breakLeft || 0) + toCome * len,
     t, total, over, level, levels, running: running && !over,
     gameLeft: total - t, levelLeft: levelEnd - t,
     levelPart: over ? 0 : (levelEnd - t) / (levelEnd - level * per),
@@ -131,6 +176,19 @@ export function results(s) {
   };
 }
 
+// How things stood at the latest break, for everyone who counted up. It never touches the final count.
+export function standings(s, now) {
+  const { lastBreak } = clock(s, now);
+  const inIt = (p) => lastBreak !== null && p.check?.at === lastBreak;
+  const rows = s.players.filter(inIt).map((p) => {
+    const chips = countValue(s, p.check.count);
+    return { id: p.id, name: p.name, chips, profit: round2(chips + p.check.banked - p.check.bought) };
+  }).sort((a, b) => b.profit - a.profit);
+  rows.forEach((r, i) => { r.rank = i && rows[i - 1].profit === r.profit ? rows[i - 1].rank : i + 1; });
+  const counted = sum(rows.map((r) => r.chips)), expected = sum(s.players.filter(inIt).map((p) => p.check.bought - p.check.banked));
+  return { rows, counted, expected, diff: round2(counted - expected), waiting: s.players.filter((p) => !inIt(p)).map((p) => p.name) };
+}
+
 function log(s, now, msg) {
   s.log.unshift({ at: now, msg });
   s.log.length = Math.min(s.log.length, 60);
@@ -146,6 +204,8 @@ function checkBuyOut(s, p) {
   if (inPlay(s) < need) fail(`Only ${inPlay(s).toLocaleString('en-GB')} is on the table, so nobody can have ${need.toLocaleString('en-GB')} to buy out from yet.`);
   if (p.banked.length >= 99) fail('That is a lot of buy-outs. 99 is the limit.');
 }
+
+const readCount = (s, count) => Object.fromEntries(s.chips.map((c) => [c.id, isBankChip(s, c) ? 0 : whole(count?.[c.id] ?? 0, 0, 9999, `${c.name} chips`)]));
 
 export function addPlayer(s, name, now) {
   name = text(name, 20);
@@ -168,7 +228,12 @@ export function apply(state, op, who, now) {
   const banker = () => isBanker(s, who) || fail('Only a banker can do that.');
   const mine = (id) => who.host || (id && who.playerId === id) || fail('You can only change your own chips.');
   const t = s.timer;
-  const freeze = () => { t.elapsed = clock(s, now).t; t.startedAt = now; };
+  const freeze = () => {
+    const at = position(s, now);
+    Object.assign(t, { elapsed: at.t, startedAt: now, breakAt: at.next, lastBreak: at.last, break: at.breakLeft === null ? null : { done: at.len - at.breakLeft } });
+  };
+  // A buy-in or buy-out put right during a break counts towards that break's leaderboard too.
+  const recheck = (p) => { const c = clock(s, now); if (c.onBreak && p.check?.at === c.lastBreak) Object.assign(p.check, { bought: boughtBy(p), banked: bankedBy(p) }); };
 
   switch (op?.type) {
     case 'start':
@@ -178,6 +243,25 @@ export function apply(state, op, who, now) {
       break;
     case 'pause':
       host(); freeze(); t.running = false;
+      break;
+    case 'break': // the host can start or end one at any time
+      host();
+      if (op.on) {
+        const c = clock(s, now);
+        if (c.over) fail('The game has ended.');
+        if (!c.t && !t.running) fail('Start the timer first.');
+        if (c.onBreak) fail('It’s already a break.');
+        freeze();
+        t.break = { done: 0 };
+        t.lastBreak = t.elapsed;
+        t.breakAt = s.settings.breakEvery ? t.elapsed + s.settings.breakEvery * 60000 : null;
+      } else {
+        if (!clock(s, now).onBreak) fail('The break is already over.');
+        freeze();
+        t.break = null;
+      }
+      t.running = true;
+      log(s, now, op.on ? 'The host started a break' : 'The host ended the break');
       break;
     case 'nudge':
       host(); freeze();
@@ -189,6 +273,7 @@ export function apply(state, op, who, now) {
       if (!s.settings.levelMin) fail('The blinds are fixed.');
       const per = s.settings.levelMin * 60000;
       const c = clock(s, now);
+      t.break = null;
       const to = c.over && op.by < 0 ? c.levels - 1 : c.level + (op.by < 0 ? -1 : 1);
       t.elapsed = Math.min(c.total, Math.max(0, to * per));
       break;
@@ -198,7 +283,8 @@ export function apply(state, op, who, now) {
       s.settings.gameMin = Math.min(720, s.settings.gameMin + whole(op.min, 1, 120, 'Extra time'));
       break;
     case 'resetTimer':
-      host(); t.running = false; t.elapsed = 0; t.startedAt = 0;
+      host(); s.timer = newTimer();
+      s.players.forEach((p) => { p.check = null; });
       break;
     case 'add':
       host(); addPlayer(s, op.name, now);
@@ -246,6 +332,7 @@ export function apply(state, op, who, now) {
         p.bought.push({ paid: buyInUnit(s), bank: 0 });
       }
       log(s, now, `${p.name} ${op.by < 0 ? 'had a' : 'took a'} ${word}${op.by < 0 ? ' taken off' : ''}, now ${out ? buyOuts(s, p) : buyIns(s, p)}`);
+      recheck(p);
       s.players.forEach((o) => { o.draw = 0; });
       break;
     }
@@ -265,6 +352,7 @@ export function apply(state, op, who, now) {
         p.count = null;
         log(s, now, `${p.name} bought ${amount} more${bank ? `, ${bank} of it from the bank` : ''}`);
       }
+      recheck(p);
       s.players.forEach((o) => { o.draw = 0; });
       break;
     }
@@ -281,6 +369,7 @@ export function apply(state, op, who, now) {
         log(s, now, `${p.name} banked ${s.settings.bankAmount}`);
       }
       p.count = null;
+      recheck(p);
       s.players.forEach((o) => { o.draw = 0; });
       break;
     }
@@ -289,11 +378,17 @@ export function apply(state, op, who, now) {
       const p = player(s, op.id);
       if (op.count === null) p.count = null;
       else {
-        p.count = {};
-        for (const c of s.chips) p.count[c.id] = isBankChip(s, c) ? 0 : whole(op.count?.[c.id] ?? 0, 0, 9999, `${c.name} chips`);
+        p.count = readCount(s, op.count);
         log(s, now, `${p.name} counted ${countValue(s, p.count)} in chips`);
       }
       s.players.forEach((o) => { o.draw = 0; });
+      break;
+    }
+    case 'check': { // the optional count-up at a break
+      mine(op.id);
+      const p = player(s, op.id), { lastBreak } = clock(s, now);
+      if (lastBreak === null) fail('There hasn’t been a break yet.');
+      p.check = op.count === null ? null : { at: lastBreak, count: readCount(s, op.count), bought: boughtBy(p), banked: bankedBy(p) };
       break;
     }
     case 'draw': {
@@ -305,10 +400,13 @@ export function apply(state, op, who, now) {
     }
     case 'settings': {
       host(); freeze();
-      const o = op.settings || {}, before = stackValue(s);
+      const o = op.settings || {}, before = stackValue(s), was = s.settings;
       s.settings = {
         gameMin: whole(o.gameMin, 1, 720, 'Game length'),
         levelMin: whole(o.levelMin || 0, 0, 240, 'Minutes per blind level'),
+        // Pages opened before breaks existed don't send these two.
+        breakEvery: whole((o.breakEvery ?? was.breakEvery) || 0, 0, 720, 'Minutes between breaks'),
+        breakMin: whole(o.breakMin ?? was.breakMin, 1, 60, 'Break length'),
         blind: round2(num(o.blind, 0.01, 1000000, 'First small blind')),
         rebuyUnder: round2(num(o.rebuyUnder || 0, 0, 1e9, 'Buy back in under')),
         topUp: round2(num(o.topUp, 0.01, 1e9, 'One buy-in')),
@@ -317,8 +415,9 @@ export function apply(state, op, who, now) {
         price: round2(num(o.price || 0, 0, 100000, 'Buy-in price')),
         symbol: text(o.symbol, 3) || '£',
       };
+      if (s.settings.breakEvery !== was.breakEvery) t.breakAt = s.settings.breakEvery ? t.elapsed + s.settings.breakEvery * 60000 : null;
       if (!Array.isArray(op.chips) || !op.chips.length || op.chips.length > 10) fail('Use between 1 and 10 chip colours.');
-      const ids = new Set(), was = s.chips;
+      const ids = new Set(), old = s.chips;
       s.chips = op.chips.map((c) => {
         const name = text(c.name, 14) || fail('Every chip needs a colour name.');
         if (!/^#[0-9a-f]{6}$/i.test(c.color)) fail(`Pick a colour for the ${name} chip.`);
@@ -326,7 +425,7 @@ export function apply(state, op, who, now) {
         while (!id || ids.has(id)) id = 'c' + (100 + s.nextId++);
         ids.add(id);
         // Pages opened before bank chips existed don't send `bank`, so leave it as it was.
-        const bank = !!(c.bank ?? was.find((x) => x.id === id)?.bank), stack = whole(c.stack || 0, 0, 500, `${name} per buy-in`);
+        const bank = !!(c.bank ?? old.find((x) => x.id === id)?.bank), stack = whole(c.stack || 0, 0, 500, `${name} per buy-in`);
         if (bank && stack) fail(`${name} is bank only, so it can't be in the starting stack.`);
         return { id, name, color: c.color, value: round2(num(c.value, 0.01, 1000000, `${name} value`)), stack, bank };
       });
@@ -339,7 +438,7 @@ export function apply(state, op, who, now) {
       host();
       const fresh = newGame();
       fresh.settings = s.settings; fresh.chips = s.chips; fresh.nextId = s.nextId;
-      fresh.players = s.players.map((p) => ({ ...p, bought: [{ paid: stackValue(s), bank: 0 }], banked: [], count: null, draw: 0 }));
+      fresh.players = s.players.map((p) => ({ ...p, bought: [{ paid: stackValue(s), bank: 0 }], banked: [], count: null, check: null, draw: 0 }));
       return fresh;
     }
     default:

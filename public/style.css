@@ -76,6 +76,7 @@ ul,ol{list-style:none;margin:0;padding:0}
 .warn{background:#ffe2a3;border-radius:10px;padding:10px 14px;margin:8px 0}
 details{margin-top:16px}summary{cursor:pointer;min-height:44px;padding:10px 0;font-weight:600}
 .log li{padding:4px 0}
+#break .order{margin-top:10px}#break .order li{padding:8px 0;grid-template-columns:40px minmax(0,1fr) auto}#break .rank,#break .profit{font-size:22px}#break:has(.stood){padding-block:6px}.stood{margin:0}
 
 #tips{padding-block:8px}#tips details{margin:0}
 #tips summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;list-style:none}

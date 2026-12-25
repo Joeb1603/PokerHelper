@@ -35,7 +35,11 @@ export class Room extends DurableObject {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => { 
       this.room = await ctx.storage.get('room');
-      if (this.room) this.room.state = upgrade(this.room.state);
+      if (!this.room) return;
+      const state = upgrade(this.room.state);
+      if (state === this.room.state) return;
+      this.room.state = state;
+      await ctx.storage.put('room', this.room); // so an upgrade happens once, whenever the room next wakes
     });
   }
 

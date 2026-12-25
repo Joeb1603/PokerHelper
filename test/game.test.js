@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, apply, results, stackValue, clock, upgrade, bankedBy, boughtBy, buyIns, buyOuts, inPlay, countValue } from '../public/game.js';
+import { newGame, apply, results, stackValue, clock, upgrade, bankedBy, boughtBy, buyIns, buyOuts, inPlay, countValue, standings } from '../public/game.js';
 import { STYLES, HANDS, share } from '../public/tips.js';
 
 const H = { host: true, playerId: null };
 const run = (s, ...ops) => ops.reduce((g, op) => apply(g, op, H, 0), s);
 const chips = [['c1', 1, 10], ['c2', 5, 8], ['c3', 10, 5], ['c4', 25, 4], ['c5', 100, 0]]
   .map(([id, value, stack]) => ({ id, value, stack, name: id, color: '#123456' }));
-const table = () => run({ ...newGame(), chips, settings: { ...newGame().settings, levelMin: 20, blind: 25 } }, ...['Ann', 'Bo', 'Cy'].map((name) => ({ type: 'add', name })));
+const table = () => run({ ...newGame(), chips, settings: { ...newGame().settings, breakEvery: 0, levelMin: 20, blind: 25 } }, ...['Ann', 'Bo', 'Cy'].map((name) => ({ type: 'add', name })));
 
 test('profit subtracts every buy-in, not just the first', () => {
   let s = run(table(), { type: 'buyin', id: 'p1', by: 1, amount: 200 });
@@ -161,4 +161,68 @@ test('each playing style adds hands to the one before', () => {
   // The first style to play a hand is recorded, so check that no looser style's list drops it.
   const least = (st, k, hi) => 'AKQJT98765432'.indexOf(st[k][hi] ?? ' ');
   STYLES.slice(1).forEach((st, i) => { for (const k of ['suited', 'off']) for (const hi in STYLES[i][k]) assert.ok(least(st, k, hi) >= least(STYLES[i], k, hi), `${st.name} ${k} ${hi}`); });
+});
+
+const M = 60000;
+const playing = () => apply(run(newGame(), { type: 'add', name: 'Ann' }, { type: 'add', name: 'Bo' }), { type: 'start' }, H, 0);
+
+test('a break comes round every hour of play and holds the clock', () => {
+  const s = run(playing(), { type: 'nudge', min: 60 }); // three hours
+  const at = (m) => clock(s, m * M);
+  assert.deepEqual([at(59).onBreak, at(59).breakIn, at(59).endsIn], [false, M, 131 * M]);
+  assert.deepEqual([at(62).onBreak, at(62).t, at(62).breakLeft, at(62).endsIn], [true, 60 * M, 3 * M, 128 * M]);
+  assert.deepEqual([at(66).onBreak, at(66).t, at(66).breakIn], [false, 61 * M, 59 * M]);
+  assert.equal(at(127).onBreak, true);
+  assert.deepEqual([at(189).over, at(190).over], [false, true]);
+  // Touching the timer at any point gives the same answer afterwards.
+  for (const m of [30, 61, 64, 70, 126]) {
+    const p = apply(apply(s, { type: 'pause' }, H, m * M), { type: 'start' }, H, m * M);
+    for (const later of [m, 63, 100, 128, 150]) if (later >= m) assert.deepEqual(clock(p, later * M), at(later), `${m} then ${later}`);
+  }
+  assert.equal(clock(playing(), 119 * M).onBreak, false);
+});
+
+test('the host can start and end a break whenever', () => {
+  let s = apply(playing(), { type: 'break', on: true }, H, 50 * M);
+  assert.deepEqual([clock(s, 52 * M).onBreak, clock(s, 52 * M).t], [true, 50 * M]);
+  assert.equal(clock(s, 56 * M).t, 51 * M); // it ends by itself if nobody ends it
+  assert.equal(clock(s, 65 * M).onBreak, false); // and the hourly one moves back
+  assert.throws(() => apply(s, { type: 'break', on: true }, H, 51 * M), /already/);
+  assert.throws(() => apply(s, { type: 'break', on: false }, { host: false, playerId: 'p1' }, 51 * M), /Only the host/);
+  s = apply(s, { type: 'break', on: false }, H, 51 * M);
+  assert.deepEqual([clock(s, 52 * M).onBreak, clock(s, 52 * M).t], [false, 51 * M]);
+  s = apply(playing(), { type: 'break', on: false }, H, 61 * M); // the hourly one can be cut short too
+  assert.deepEqual([clock(s, 62 * M).onBreak, clock(s, 62 * M).t], [false, 61 * M]);
+  const off = { ...s, settings: { ...s.settings, breakEvery: 0 } };
+  assert.equal(clock(apply(off, { type: 'break', on: true }, H, 70 * M), 71 * M).onBreak, true);
+  assert.throws(() => run(newGame(), { type: 'break', on: true }), /Start the timer/);
+});
+
+test('counting up at a break leaves the final count alone', () => {
+  let s = playing();
+  const check = (id, c4, m = 61) => { s = apply(s, { type: 'check', id, count: { c4 } }, H, m * M); };
+  assert.throws(() => check('p1', 1, 30), /been a break/);
+  check('p1', 15);
+  assert.deepEqual(standings(s, 61 * M).waiting, ['Bo']);
+  check('p2', 10);
+  assert.equal(results(s).rows.length, 0);
+  assert.deepEqual(standings(s, 61 * M).rows.map((r) => [r.name, r.rank, r.profit]), [['Ann', 1, 5000], ['Bo', 2, 0]]);
+  assert.equal(standings(s, 61 * M).diff, 5000);
+  s = apply(s, { type: 'adjust', id: 'p2', what: 'in', by: 1 }, H, 62 * M); // the missed buy-in
+  assert.equal(standings(s, 62 * M).diff, 0);
+  s = apply(s, { type: 'adjust', id: 'p2', what: 'in', by: 1 }, H, 80 * M); // later ones don't change it
+  assert.equal(standings(s, 80 * M).rows[1].profit, -5000);
+  s = apply(s, { type: 'break', on: true }, H, 90 * M);
+  assert.equal(standings(s, 90 * M).rows.length, 0);
+  assert.equal(run(s, { type: 'newGame' }).players[0].check, null);
+});
+
+test('a game running before breaks existed keeps its clock', () => {
+  const { breakEvery, breakMin, ...settings } = playing().settings;
+  const v4 = { ...playing(), v: 4, settings, timer: { running: true, elapsed: 0, startedAt: 0 } };
+  for (const m of [40, 70, 130]) assert.equal(clock(upgrade(v4, m * M), m * M).t, Math.min(120, m) * M);
+  assert.equal(clock(upgrade(v4, 40 * M), 61 * M).onBreak, true);
+  assert.equal(clock(upgrade(v4, 70 * M), 80 * M).onBreak, false);
+  const s = upgrade(v4, 0);
+  assert.equal(run(s, { type: 'settings', settings, chips: s.chips }).settings.breakEvery, 60); // sent by an older page
 });
