@@ -76,7 +76,7 @@ ul,ol{list-style:none;margin:0;padding:0}
 .warn{background:#ffe2a3;border-radius:10px;padding:10px 14px;margin:8px 0}
 details{margin-top:16px}summary{cursor:pointer;min-height:44px;padding:10px 0;font-weight:600}
 .names{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:10px}.names button{min-height:56px;overflow-wrap:anywhere}
-.names small{display:block;font-weight:400;font-size:14px}.pw{display:flex;gap:8px;margin-top:4px}.pw button{flex:none;min-width:76px}.links{display:flex;flex-wrap:wrap;justify-content:center;margin-top:6px}.links .plain{background:none}
+.names small{display:block;font-weight:400;font-size:14px}.lock{display:grid;gap:10px;border-top:1px solid var(--line);padding-top:12px}.lock .acts{flex-wrap:wrap}.pw{display:flex;gap:8px;margin-top:4px}.pw button{flex:none;min-width:76px}.links{display:flex;flex-wrap:wrap;justify-content:center;margin-top:6px}.links .plain{background:none}
 .col .err:empty,dialog .err:empty{display:none}.col form{border-top:1px solid var(--line);padding-top:14px}
 .log li{padding:4px 0}
 #break .order{margin-top:10px}#break .order li{padding:8px 0;grid-template-columns:40px minmax(0,1fr) auto}#break .rank,#break .profit{font-size:22px}#break:has(.stood){padding-block:6px}.stood{margin:0}

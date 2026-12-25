@@ -232,7 +232,7 @@ ${o.levelMin ? '<button data-do="level" data-by="-1" id="b-back">Back a level</b
     const profit = me.count && profitOf(me, countValue(s, me.count));
     put('mine', `<h2>${esc(me.name)}</h2><p class="big">${plural(buyIns(s, me), 'extra buy-in')}${o.bankAt || me.banked.length ? `<br>${plural(buyOuts(s, me), 'buy-out')}` : ''}</p><p class="note">${fmt(boughtBy(me))} bought with your starting ${fmt(stack)}${money(s, boughtBy(me))}${bankedBy(me) ? `, ${fmt(bankedBy(me))} bought out` : ''}${me.count ? `. You counted ${fmt(countValue(s, me.count))}, so ${signed(profit)}.` : ''}</p>
 <p class="note" style="margin-top:10px">${me.banker ? 'You’re a banker. Use the buttons by each name below.' : `To buy in or out, see ${['the host', ...s.players.filter((p) => p.banker).map((p) => esc(p.name))].join(' or ')}.`}</p>
-<div class="acts"><button data-do="count" data-id="${me.id}" id="m-count" class="go">${c.onBreak ? 'Count up for the break' : me.count ? 'Change my count' : 'Count my chips'}</button></div><div class="links"><button class="plain" data-do="stand">Not ${esc(me.name)}? Switch</button><button class="plain" data-do="password">${store.locked[me.id] ? 'Change password' : 'Add a password'}</button></div>`);
+<div class="acts"><button data-do="count" data-id="${me.id}" id="m-count" class="go">${c.onBreak ? 'Count up for the break' : me.count ? 'Change my count' : 'Count my chips'}</button></div><div class="links"><button class="plain" data-do="stand">Not ${esc(me.name)}? Switch</button><button class="plain" data-do="password" data-id="${me.id}">${store.locked[me.id] ? 'Change password' : 'Add a password'}</button></div>`);
   } else {
     put('mine', `<h2>You’re watching</h2><p class="note">Playing too? Say who you are, so you can count your chips here.</p><div class="acts"><button data-do="who" id="b-who" class="go">Choose your name</button></div>`);
   }
@@ -393,14 +393,14 @@ function startDialog() {
 }
 function unlockDialog(id) {
   const { name } = store.state.players.find((p) => p.id === id);
-  show(`<form data-form="unlock" data-id="${id}" data-who><h2 id="dlg-title">Are you ${esc(name)}?</h2>${passInput('Password', 'off')}<p class="err" role="alert"></p><p class="note">Forgotten it? The host can remove it with the Edit button by your name.</p>
+  show(`<form data-form="unlock" data-id="${id}" data-who><h2 id="dlg-title">Are you ${esc(name)}?</h2>${passInput('Password', 'off')}<p class="err" role="alert"></p><p class="note">Forgotten it? The host can remove it or set a new one, using Edit by your name.</p>
 <div class="foot"><button type="button" data-do="who">Back</button><button class="go">That’s me</button></div></form>`);
   $('pass').focus();
 }
-function passwordDialog() {
-  const on = store.locked[store.you.playerId];
-  show(`<form data-form="lock"><h2 id="dlg-title">${on ? 'Change your password' : 'Add a password'}</h2>${passField(store.you.host, 'New password')}
-<div class="foot">${on ? '<button type="button" data-do="unlock">Remove password</button>' : ''}<button type="button" data-do="close">Cancel</button><button class="go">Save</button></div></form>`);
+function passwordDialog(id) {
+  const { name } = store.state.players.find((p) => p.id === id), on = store.locked[id], own = id === store.you.playerId;
+  show(`<form data-form="lock" data-id="${id}"><h2 id="dlg-title">${own ? (on ? 'Change your password' : 'Add a password') : `${on ? 'New password' : 'Password'} for ${esc(name)}`}</h2>${own ? passField(store.you.host, 'New password') : `${passInput('New password', 'off')}<p class="note">Tell ${esc(name)} what it is, because it can’t be looked up later.${on ? ' Their old one will stop working.' : ''}</p>`}
+<div class="foot">${on && own ? `<button type="button" data-do="unlock" data-id="${id}">Remove password</button>` : ''}<button type="button" data-do="close">Cancel</button><button class="go">Save</button></div></form>`);
 }
 
 // Asked once when a phone or screen comes into a room without a seat.
@@ -420,7 +420,8 @@ function drawWho() {
 function editDialog(id) {
   const p = store.state.players.find((x) => x.id === id);
   show(`<form data-form="rename" data-id="${id}"><h2 id="dlg-title">${esc(p.name)}</h2><label>Name<input id="edit-name" maxlength="20" value="${esc(p.name)}" autocomplete="off"></label>
-<div class="acts" style="flex-wrap:wrap">${p.banker || store.taken.includes(id) ? `<button type="button" data-do="banker" data-id="${id}" data-on="${p.banker ? '' : 1}">${p.banker ? 'Stop being a banker' : 'Make a banker'}</button>` : ''}<button type="button" data-do="remove" data-id="${id}" data-confirm="Tap again to remove">Remove from game</button>${id === store.you.playerId ? `<button type="button" data-do="stand">This isn’t me</button><button type="button" data-do="password">${store.locked[id] ? 'Change password' : 'Add a password'}</button>` : store.locked[id] ? `<button type="button" data-do="unlock" data-id="${id}" data-confirm="Tap again to remove it">Remove password</button>` : ''}</div>
+<div class="acts" style="flex-wrap:wrap">${p.banker || store.taken.includes(id) ? `<button type="button" data-do="banker" data-id="${id}" data-on="${p.banker ? '' : 1}">${p.banker ? 'Stop being a banker' : 'Make a banker'}</button>` : ''}<button type="button" data-do="remove" data-id="${id}" data-confirm="Tap again to remove">Remove from game</button>${id === store.you.playerId ? '<button type="button" data-do="stand">This isn’t me</button>' : ''}</div>
+${store.code ? `<div class="lock"><p><b>Password</b> <span class="note">${store.locked[id] ? 'Set. It can’t be viewed, only replaced or removed.' : 'None, so anyone can pick this name.'}</span></p><div class="acts"><button type="button" data-do="password" data-id="${id}">${store.locked[id] ? 'Set a new password' : 'Set a password'}</button>${store.locked[id] ? `<button type="button" data-do="unlock" data-id="${id}" data-confirm="Tap again to remove it">Remove password</button>` : ''}</div></div>` : ''}
 <div class="foot"><button type="button" data-do="close">Cancel</button><button class="go">Save name</button></div></form>`);
 }
 
@@ -479,7 +480,7 @@ const actions = {
   adjust: (d) => store.op({ type: 'adjust', id: d.id, what: d.what, by: Number(d.by) }),
   banker: (d) => { if (store.op({ type: 'banker', id: d.id, on: !!d.on })) dlg.close(); },
   remove: (d) => { if (store.op({ type: 'remove', id: d.id })) dlg.close(); },
-  password: passwordDialog,
+  password: (d) => passwordDialog(d.id),
   peek: (d, el) => {
     const show = $('pass').type === 'password';
     $('pass').type = show ? 'text' : 'password';
@@ -554,7 +555,7 @@ const forms = {
     } catch { go.disabled = false; toast('Could not start a room. Check the connection and try again.'); }
   },
   unlock: async (d) => store.send({ t: 'sit', id: d.id, key: await keyFrom($('pass').value, store.locked[d.id] || '') }),
-  lock: async () => { const lock = await newLock(); if (!lock) return toast('Type a password first.'); if (store.send({ t: 'lock', lock })) { dlg.close(); toast('Password saved.'); } },
+  lock: async (d) => { const lock = await newLock(); if (!lock) return toast('Type a password first.'); if (store.send({ t: 'lock', id: d.id, lock })) { dlg.close(); toast('Password saved.'); } },
   count: (d) => { if (store.op({ type: d.type, id: d.id, count: readCount() })) dlg.close(); },
   rename: (d) => { if (store.op({ type: 'rename', id: d.id, name: $('edit-name').value })) dlg.close(); },
   settings: () => {

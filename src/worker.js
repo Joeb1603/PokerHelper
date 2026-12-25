@@ -147,11 +147,14 @@ export class Room extends DurableObject {
         this.room = { ...this.room, state: next, seats: { ...others, [seat]: id }, locks: nextLocks };
         ws.serializeAttachment({ ...at, seat, host });
         ws.send(JSON.stringify({ t: 'seat', seat, ...(host && { host: this.room.host }) }));
-      } else if (msg.t === 'lock') { // set, change or remove a password. The host can remove anyone's
+      } else if (msg.t === 'lock') { // set, change or remove a password. The host can do it for anyone
         const me = this.who(ws).playerId, id = msg.id || me;
-        if (!id || (id !== me && !(at.host && !newLock))) throw new Error('You can only set your own password.');
-        const { [id]: _, ...others } = locks;
-        this.room = { ...this.room, locks: newLock ? { ...others, [id]: { ...newLock, host: at.host } } : others };
+        if (!id || (id !== me && !at.host)) throw new Error('You can only set your own password.');
+        if (!state.players.some((p) => p.id === id)) throw new Error('That player is no longer in the game.');
+        const { [id]: old, ...others } = locks;
+        // Only the host's own seat opens the host controls, never one they set a password on for someone else.
+        const host = !!at.host && (id === me || !!old?.host);
+        this.room = { ...this.room, locks: newLock ? { ...others, [id]: { ...newLock, host } } : others };
         delete this.wrong[id];
       } else if (msg.t === 'stand') { // give up this phone's seat. The player stays in the game
         const { [at.seat]: _, ...others } = seats;
