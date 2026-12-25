@@ -23,7 +23,7 @@ function deviceStore() {
   if (saved?.state) { saved.state = upgrade(saved.state); mem.set('poker-night', saved); }
   let touched = false, cloud = null, busy = false, dirty = false;
   const s = {
-    state: saved?.state || newGame(), you: { host: true, playerId: null }, taken: [], code: null, online: true,
+    state: saved?.state || newGame(), you: { host: true, playerId: null }, taken: [], locked: {}, code: null, online: true,
     now: () => Date.now(),
     op(op) {
       try { s.state = apply(s.state, op, s.you, Date.now()); } catch (e) { toast(e.message); return false; }
@@ -61,31 +61,61 @@ function deviceStore() {
 
 function roomStore(code) {
   const key = 'room-' + code;
-  let ws, offset = 0, tries = 0, closed = false;
+  let ws, offset = 0, tries = 0, closed = false, waiting = null, closing = false;
   const s = {
-    state: null, you: { host: false, playerId: null }, taken: [], code, online: false,
+    state: null, you: { host: false, playerId: null }, taken: [], locked: {}, code, online: false, asked: !!mem.get(key)?.hostOnly,
     now: () => Date.now() + offset,
     send(msg) {
       if (!s.online) { toast('Not connected right now. Try again in a moment.'); return false; }
+      closing = msg.t === 'close';
       ws.send(JSON.stringify(msg));
+      expect(closing ? '' : 'That didn’t go through. Try again.');
       return true;
     },
     op: (op) => s.send({ t: 'op', op }),
-    wake() { if (!closed && ws.readyState === WebSocket.CLOSED) connect(); },
-    leave() { closed = true; ws.close(); },
+    wake() {
+      if (closed) return;
+      if (ws.readyState === WebSocket.CLOSED) connect();
+      else if (s.online && !waiting) { ws.send('ping'); expect(''); }
+    },
+    leave() { closed = true; clearTimeout(waiting); ws.close(); },
   };
+  // A phone that was locked or in another app can come back with a connection that looks open but is dead,
+  // so everything sent has to be answered. If nothing comes back, connect again.
+  function expect(msg) {
+    clearTimeout(waiting);
+    waiting = setTimeout(() => {
+      waiting = null;
+      if (closed) return;
+      const dead = ws;
+      s.online = false;
+      connect();
+      dead.close();
+      if (msg) toast(msg);
+    }, 3000);
+  }
   function connect() {
     const sock = ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/api/rooms/${code}/ws`);
     sock.onopen = () => sock.send(JSON.stringify({ t: 'hello', ...mem.get(key) }));
     sock.onmessage = (e) => {
+      if (sock !== ws) return;
+      clearTimeout(waiting); waiting = null;
+      if (e.data === 'pong') return;
       const m = JSON.parse(e.data);
-      if (m.t === 'error') return toast(m.msg);
-      if (m.t === 'seat') return mem.set(key, { ...mem.get(key), seat: m.seat });
+      if (m.t === 'error') {
+        closing = false;
+        const line = dlg.open && dlg.querySelector('.err'); // in the dialog itself, where a phone's keyboard can't hide it
+        if (line) line.textContent = m.msg; else toast(m.msg);
+        return;
+      }
+      if (m.t === 'seat') return mem.set(key, { ...mem.get(key), seat: m.seat, ...(m.host && { host: m.host }) });
       offset = m.now - Date.now();
       tries = 0;
-      Object.assign(s, { state: m.state, you: m.you, taken: m.taken, online: true });
+      Object.assign(s, { state: m.state, you: m.you, taken: m.taken, locked: m.locked || {}, online: true });
+      if (s.first) { s.send({ t: 'sit', ...s.first }); s.first = null; } // the name given when starting the room
       mem.set('last-room', code);
       render();
+      if (closing) s.send({ t: 'close' }); // asked for on a connection that turned out to be dead
     };
     sock.onclose = (e) => {
       if (closed || sock !== ws) return;
@@ -110,6 +140,7 @@ function enter(code) {
   $('main').innerHTML = '<p class="wait">Finding your seat…</p>';
   store = roomStore(code);
 }
+setInterval(() => { if (document.visibilityState === 'visible') store?.wake?.(); }, 20000);
 
 /* ---------- drawing ---------- */
 
@@ -201,10 +232,9 @@ ${o.levelMin ? '<button data-do="level" data-by="-1" id="b-back">Back a level</b
     const profit = me.count && profitOf(me, countValue(s, me.count));
     put('mine', `<h2>${esc(me.name)}</h2><p class="big">${plural(buyIns(s, me), 'extra buy-in')}${o.bankAt || me.banked.length ? `<br>${plural(buyOuts(s, me), 'buy-out')}` : ''}</p><p class="note">${fmt(boughtBy(me))} bought with your starting ${fmt(stack)}${money(s, boughtBy(me))}${bankedBy(me) ? `, ${fmt(bankedBy(me))} bought out` : ''}${me.count ? `. You counted ${fmt(countValue(s, me.count))}, so ${signed(profit)}.` : ''}</p>
 <p class="note" style="margin-top:10px">${me.banker ? 'You’re a banker. Use the buttons by each name below.' : `To buy in or out, see ${['the host', ...s.players.filter((p) => p.banker).map((p) => esc(p.name))].join(' or ')}.`}</p>
-<div class="acts"><button data-do="count" data-id="${me.id}" id="m-count" class="go">${c.onBreak ? 'Count up for the break' : me.count ? 'Change my count' : 'Count my chips'}</button></div>`);
+<div class="acts"><button data-do="count" data-id="${me.id}" id="m-count" class="go">${c.onBreak ? 'Count up for the break' : me.count ? 'Change my count' : 'Count my chips'}</button></div><div class="links"><button class="plain" data-do="stand">Not ${esc(me.name)}? Switch</button><button class="plain" data-do="password">${store.locked[me.id] ? 'Change password' : 'Add a password'}</button></div>`);
   } else {
-    put('mine', `<h2>Take a seat</h2><form data-form="sit" class="add" style="border:0"><input id="sit-name" maxlength="20" placeholder="Your name" aria-label="Your name" autocomplete="off"><button class="go">Sit down</button></form>
-${s.players.length ? `<p class="note" style="margin:12px 0 8px">Already playing? Tap your name to get your seat back.</p><div class="acts" style="margin:0">${s.players.map((p) => `<button data-do="claim" data-id="${p.id}" id="claim-${p.id}"${store.taken.includes(p.id) ? ` data-confirm="Tap again if you’re ${esc(p.name)}"` : ''}>${esc(p.name)}</button>`).join('')}</div>` : ''}`);
+    put('mine', `<h2>You’re watching</h2><p class="note">Playing too? Say who you are, so you can count your chips here.</p><div class="acts"><button data-do="who" id="b-who" class="go">Choose your name</button></div>`);
   }
 
   // During a break this invites a count-up. Afterwards the result stays, folded away, until people do their final counts.
@@ -219,7 +249,7 @@ ${b.rows.length && !b.waiting.length && b.diff ? `<p class="warn">The counts add
 
   const total = s.players.reduce((t, p) => t + boughtBy(p), 0), banked = s.players.reduce((t, p) => t + bankedBy(p), 0);
   put('players', `<div class="head"><h2>${s.players.length ? plural(s.players.length, 'player') : 'Who’s playing?'}</h2><p class="note">${total ? `${fmt(total - banked)} on the table in total${banked ? `, ${fmt(banked)} bought out` : ''}${money(s, total)}` : `Everyone starts with ${fmt(stack)}${money(s, stack)}`}</p></div>
-<ul class="players">${s.players.map((p) => `<li><span class="who"><span class="name"><b>${esc(p.name)}</b>${you.host ? `<button data-do="edit" data-id="${p.id}" id="e-${p.id}" aria-label="Edit ${esc(p.name)}">Edit</button>` : ''}</span><span class="note">${banker ? '' : `${plural(buyIns(s, p), 'extra buy-in')}${o.bankAt || p.banked.length ? `, ${plural(buyOuts(s, p), 'buy-out')}` : ''}<br>`}${totals(p)}${p.count ? `, counted ${fmt(countValue(s, p.count))}` : ''}${p.banker ? ', banker' : ''}</span></span>${banker ? `<span class="acts">${you.host ? `<button data-do="count" data-id="${p.id}" id="c-${p.id}" aria-label="Count chips for ${esc(p.name)}">Count chips</button>` : ''}${counter(p, 'in', 'Extra buy-ins', buyIns(s, p))}${o.bankAt || p.banked.length ? counter(p, 'out', 'Buy-outs', buyOuts(s, p)) : ''}</span>` : ''}</li>`).join('')}</ul>
+<ul class="players">${s.players.map((p) => `<li><span class="who"><span class="name"><b>${esc(p.name)}${p.id === you.playerId ? ' (you)' : ''}</b>${you.host ? `<button data-do="edit" data-id="${p.id}" id="e-${p.id}" aria-label="Edit ${esc(p.name)}">Edit</button>` : ''}</span><span class="note">${banker ? '' : `${plural(buyIns(s, p), 'extra buy-in')}${o.bankAt || p.banked.length ? `, ${plural(buyOuts(s, p), 'buy-out')}` : ''}<br>`}${totals(p)}${p.count ? `, counted ${fmt(countValue(s, p.count))}` : ''}${p.banker ? ', banker' : ''}</span></span>${banker ? `<span class="acts">${you.host ? `<button data-do="count" data-id="${p.id}" id="c-${p.id}" aria-label="Count chips for ${esc(p.name)}">Count chips</button>` : ''}${counter(p, 'in', 'Extra buy-ins', buyIns(s, p))}${o.bankAt || p.banked.length ? counter(p, 'out', 'Buy-outs', buyOuts(s, p)) : ''}</span>` : ''}</li>`).join('')}</ul>
 ${you.host ? '<form data-form="add" class="add"><input id="add-name" maxlength="20" placeholder="Add a player" aria-label="Player name" autocomplete="off"><button class="go">Add</button></form>' : s.players.length ? '' : '<p class="note">Nobody has sat down yet.</p>'}`);
 
   const banks = s.chips.filter((c) => isBankChip(s, c)), bankNames = banks.map((c) => esc(c.name)).join(' and ');
@@ -243,6 +273,8 @@ ${r.complete && r.ties ? `<p class="warn">Some players tied. ${you.host ? '<butt
 ${s.log.length ? `<details><summary>What happened</summary><ul class="log">${s.log.map((l) => `<li><span class="note">${time(l.at)}</span> ${esc(l.msg)}</li>`).join('')}</ul></details>` : ''}`);
   if (you.host && r.complete && !allIn) $('order').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
   allIn = r.complete;
+  if (dlg.open && dlg.querySelector('[data-who]')) { if (you.playerId) dlg.close(); else if ($('who-list')) drawWho(); }
+  else if (code && !you.playerId && !store.asked && !dlg.open) whoDialog();
   tick();
 }
 let allIn = true; // whether every count was in at the last draw
@@ -302,6 +334,7 @@ addEventListener('pointerdown', () => {
   awake();
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { store?.wake?.(); awake(); tick(); } });
+addEventListener('pageshow', () => store?.wake?.());
 
 /* ---------- dialogs ---------- */
 
@@ -340,10 +373,52 @@ function sumCount(id) {
   $('sum').textContent = `Total ${fmt(got)}, ${bankedBy(p) ? `plus ${fmt(bankedBy(p))} bought out, ` : ''}profit ${signed(profitOf(p, got))}`;
 }
 
+// The password itself never leaves this device. The server gets a key made from it, which it hashes again.
+const passField = '<label>Password, if you want one<input id="pass" type="password" maxlength="64" autocomplete="new-password"></label><p class="note">It stops anyone else picking your name, and gets you back in from another phone. Don’t use one from anywhere else.</p>';
+async function keyFrom(password, salt) {
+  const enc = new TextEncoder(), raw = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 200000 }, raw, 256);
+  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function newLock() {
+  const password = $('pass').value, salt = crypto.randomUUID();
+  return password ? { salt, key: await keyFrom(password, salt) } : undefined;
+}
+
+function startDialog() {
+  show(`<form data-form="start"><h2 id="dlg-title">Start a room</h2><label>Your name<input id="host-name" maxlength="20" autocomplete="off"></label><p class="note">Leave it empty if you’re only hosting.</p>${passField.replace('gets you back in from another phone', 'lets you host from another device')}
+<div class="foot"><button type="button" data-do="close">Cancel</button><button class="go">Start</button></div></form>`);
+}
+function unlockDialog(id) {
+  const { name } = store.state.players.find((p) => p.id === id);
+  show(`<form data-form="unlock" data-id="${id}" data-who><h2 id="dlg-title">Are you ${esc(name)}?</h2><label>Password<input id="pass" type="password" maxlength="64" autocomplete="off"></label><p class="err" role="alert"></p><p class="note">Forgotten it? The host can remove it with the Edit button by your name.</p>
+<div class="foot"><button type="button" data-do="who">Back</button><button class="go">That’s me</button></div></form>`);
+  $('pass').focus();
+}
+function passwordDialog() {
+  const on = store.locked[store.you.playerId];
+  show(`<form data-form="lock"><h2 id="dlg-title">${on ? 'Change your password' : 'Add a password'}</h2>${passField.replace('Password, if you want one', 'New password')}
+<div class="foot">${on ? '<button type="button" data-do="unlock">Remove password</button>' : ''}<button type="button" data-do="close">Cancel</button><button class="go">Save</button></div></form>`);
+}
+
+// Asked once when a phone or screen comes into a room without a seat.
+function whoDialog() {
+  store.asked = true;
+  show(`<div class="col" data-who><h2 id="dlg-title">Who are you?</h2><div id="who-list"></div>
+<form data-form="sit"><label for="sit-name" id="who-new"></label><input id="sit-name" maxlength="20" placeholder="Your name" autocomplete="off">${passField}<p class="err" role="alert"></p><button class="go">Join</button></form>
+<div class="foot"><button type="button" data-do="notme">${store.you.host ? 'Just hosting' : 'Just watching'}</button></div></div>`);
+  drawWho();
+}
+function drawWho() {
+  const { state: { players }, taken, locked } = store;
+  put('who-list', players.length ? `<p class="note">Tap your name if you’re already in the game.</p><div class="names">${players.map((p) => `<button type="button" data-do="claim" data-id="${p.id}" id="claim-${p.id}"${taken.includes(p.id) && !locked[p.id] ? ` data-confirm="Tap again if you’re ${esc(p.name)}"` : ''}>${esc(p.name)}${locked[p.id] ? '<small>Needs password</small>' : ''}</button>`).join('')}</div>` : '');
+  $('who-new').textContent = players.length ? 'Or add yourself as a new player' : 'Add yourself to the game';
+}
+
 function editDialog(id) {
   const p = store.state.players.find((x) => x.id === id);
   show(`<form data-form="rename" data-id="${id}"><h2 id="dlg-title">${esc(p.name)}</h2><label>Name<input id="edit-name" maxlength="20" value="${esc(p.name)}" autocomplete="off"></label>
-<div class="acts" style="flex-wrap:wrap">${p.banker || store.taken.includes(id) ? `<button type="button" data-do="banker" data-id="${id}" data-on="${p.banker ? '' : 1}">${p.banker ? 'Stop being a banker' : 'Make a banker'}</button>` : ''}<button type="button" data-do="remove" data-id="${id}" data-confirm="Tap again to remove">Remove from game</button></div>
+<div class="acts" style="flex-wrap:wrap">${p.banker || store.taken.includes(id) ? `<button type="button" data-do="banker" data-id="${id}" data-on="${p.banker ? '' : 1}">${p.banker ? 'Stop being a banker' : 'Make a banker'}</button>` : ''}<button type="button" data-do="remove" data-id="${id}" data-confirm="Tap again to remove">Remove from game</button>${id === store.you.playerId ? `<button type="button" data-do="stand">This isn’t me</button><button type="button" data-do="password">${store.locked[id] ? 'Change password' : 'Add a password'}</button>` : store.locked[id] ? `<button type="button" data-do="unlock" data-id="${id}" data-confirm="Tap again to remove it">Remove password</button>` : ''}</div>
 <div class="foot"><button type="button" data-do="close">Cancel</button><button class="go">Save name</button></div></form>`);
 }
 
@@ -369,7 +444,7 @@ function inviteDialog() {
   const qr = qrcode(0, 'M');
   qr.addData(url); qr.make();
   show(`<div class="join"><h2 id="dlg-title">Join the table</h2><p>Scan this, or go to <b>${esc(location.host)}</b> and type the code.</p>${qr.createSvgTag({ scalable: true, margin: 8 })}<p class="big">${store.code}</p>
-<div class="acts" style="flex-wrap:wrap;justify-content:center"><button data-do="copy" data-text="${esc(url)}">Copy join link</button>${mem.get('room-' + store.code)?.host ? `<button data-do="copy" data-text="${esc(`${url}#host=${mem.get('room-' + store.code)?.host}`)}">Copy host link for another device</button>` : ''}<button data-do="leave">Leave room</button><button data-do="close" class="go">Done</button></div></div>`);
+<div class="acts" style="flex-wrap:wrap;justify-content:center"><button data-do="copy" data-text="${esc(url)}">Copy join link</button>${mem.get('room-' + store.code)?.host ? `<button data-do="copy" data-text="${esc(`${url}#host=${mem.get('room-' + store.code)?.host}`)}">Copy host link for another device</button>` : ''}<button data-do="leave">Leave room</button>${store.you.host || mem.get('room-' + store.code)?.host ? '<button data-do="closeRoom" data-confirm="Tap again to close it for everyone">Close room</button>' : ''}<button data-do="close" class="go">Done</button></div></div>`);
 }
 
 function home(msg = '') {
@@ -402,7 +477,12 @@ const actions = {
   adjust: (d) => store.op({ type: 'adjust', id: d.id, what: d.what, by: Number(d.by) }),
   banker: (d) => { if (store.op({ type: 'banker', id: d.id, on: !!d.on })) dlg.close(); },
   remove: (d) => { if (store.op({ type: 'remove', id: d.id })) dlg.close(); },
-  claim: (d) => store.send({ t: 'sit', id: d.id, takeOver: 'confirm' in d }),
+  password: passwordDialog,
+  unlock: (d) => { if (store.send({ t: 'lock', id: d.id })) dlg.close(); },
+  claim: (d) => store.locked[d.id] ? unlockDialog(d.id) : store.send({ t: 'sit', id: d.id, takeOver: 'confirm' in d }),
+  who: whoDialog,
+  notme: () => { if (store.you.host) mem.set('room-' + store.code, { ...mem.get('room-' + store.code), hostOnly: true }); dlg.close(); },
+  stand: () => { store.asked = false; if (store.send({ t: 'stand' }) && dlg.open) dlg.close(); },
   count: (d) => countDialog(d.id),
   uncount: (d) => { if (store.op({ type: d.type, id: d.id, count: null })) dlg.close(); },
   edit: (d) => editDialog(d.id),
@@ -424,17 +504,7 @@ const actions = {
   home: () => home(),
   solo: () => { store = deviceStore(); $('main').innerHTML = ''; render(); },
   rejoin: (d) => enter(d.code),
-  host: async (d, el) => {
-    el.disabled = true;
-    try {
-      const res = await fetch('/api/rooms', { method: 'POST' });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error);
-      mem.set('room-' + body.code, { host: body.host });
-      enter(body.code);
-      inviteDialog(); // the QR code is the first thing a new room needs
-    } catch { el.disabled = false; toast('Could not start a room. Check the connection and try again.'); }
-  },
+  host: startDialog,
 };
 
 document.addEventListener('click', (e) => {
@@ -457,7 +527,25 @@ document.addEventListener('input', (e) => {
 
 const forms = {
   add: () => { const i = $('add-name'), name = i.value; if (store.op({ type: 'add', name })) { $('add-name').value = ''; $('add-name').focus(); } },
-  sit: () => { const name = $('sit-name').value.trim(); if (name) store.send({ t: 'sit', name }); },
+  sit: async () => { const name = $('sit-name').value.trim(); if (name) store.send({ t: 'sit', name, lock: await newLock() }); else toast('Type your name first.'); },
+  start: async (d, form) => {
+    const name = $('host-name').value.trim(), go = form.querySelector('.go');
+    if (!name && $('pass').value) return toast('Add your name to use a password.');
+    go.disabled = true;
+    try {
+      const lock = await newLock();
+      const res = await fetch('/api/rooms', { method: 'POST' });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      mem.set('room-' + body.code, { host: body.host });
+      enter(body.code);
+      store.asked = true;
+      if (name) store.first = { name, lock };
+      inviteDialog(); // the QR code is the first thing a new room needs
+    } catch { go.disabled = false; toast('Could not start a room. Check the connection and try again.'); }
+  },
+  unlock: async (d) => store.send({ t: 'sit', id: d.id, key: await keyFrom($('pass').value, store.locked[d.id] || '') }),
+  lock: async () => { const lock = await newLock(); if (!lock) return toast('Type a password first.'); if (store.send({ t: 'lock', lock })) { dlg.close(); toast('Password saved.'); } },
   count: (d) => { if (store.op({ type: d.type, id: d.id, count: readCount() })) dlg.close(); },
   rename: (d) => { if (store.op({ type: 'rename', id: d.id, name: $('edit-name').value })) dlg.close(); },
   settings: () => {
@@ -471,7 +559,7 @@ const forms = {
   },
   join: () => { const code = $('code').value.trim().toUpperCase(); if (/^[A-Z]{4}$/.test(code)) enter(code); else toast('The code is 4 letters.'); },
 };
-document.addEventListener('submit', (e) => { e.preventDefault(); forms[e.target.dataset.form](e.target.dataset); });
+document.addEventListener('submit', (e) => { e.preventDefault(); forms[e.target.dataset.form](e.target.dataset, e.target); });
 
 /* ---------- start ---------- */
 

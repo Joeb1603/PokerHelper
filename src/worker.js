@@ -4,6 +4,7 @@ import { newGame, apply, addPlayer, upgrade } from '../public/game.js';
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so no accidental words
 const KEEP_MS = 3 * 24 * 60 * 60 * 1000; // rooms delete themselves after 3 quiet days
 const json = (body, status = 200) => Response.json(body, { status });
+const hash = async (v) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const secret = () => crypto.randomUUID().replaceAll('-', '');
 
 export default {
@@ -28,11 +29,17 @@ export default {
   },
 };
 
-// One room. Stores { code, state, host, seats } where host is the host's secret
+// One room. Stores { code, state, host, seats, locks } where host is the host's secret
 // and seats maps each phone's secret to the player it sits as.
+// locks maps a player to { salt, hash, host } if they set a password. The page never sends the password,
+// only a key it derives from it and the salt, and only a hash of that key is kept. `host` marks a lock the
+// host put on their own seat: opening it brings the host controls back too.
 export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this.wrong = {}; // wrong passwords in a row, by player
+    // Lets a page check that its connection is alive without waking the room.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     ctx.blockConcurrencyWhile(async () => { 
       this.room = await ctx.storage.get('room');
       if (!this.room) return;
@@ -60,7 +67,9 @@ export class Room extends DurableObject {
     this.room = undefined;
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
-    for (const ws of this.ctx.getWebSockets()) ws.close(4005, 'Room closed');
+    for (const ws of this.ctx.getWebSockets()) {
+      try { ws.close(4005, 'Room closed'); } catch { /* already gone, and the others still need telling */ }
+    }
   }
 
   alarm() { return this.end(); }
@@ -80,8 +89,9 @@ export class Room extends DurableObject {
 
   push(ws) {
     const taken = Object.values(this.room.seats);
+    const locked = Object.fromEntries(Object.entries(this.room.locks || {}).map(([id, { salt }]) => [id, salt]));
     try {
-      ws.send(JSON.stringify({ t: 'state', state: this.room.state, now: Date.now(), you: this.who(ws), taken }));
+      ws.send(JSON.stringify({ t: 'state', state: this.room.state, now: Date.now(), you: this.who(ws), taken, locked }));
     } catch { /* socket is closing */ }
   }
 
@@ -91,8 +101,12 @@ export class Room extends DurableObject {
     try {
       if (typeof raw !== 'string' || raw.length > 8000) throw new Error('Message too large.');
       msg = JSON.parse(raw);
+      // Hashed before anything is read below, so no other message can slip in halfway through a change.
+      const lockOf = async (l) => (typeof l?.key === 'string' && typeof l.salt === 'string' && l.salt.length <= 64 ? { salt: l.salt, hash: await hash(l.key) } : null);
+      const newLock = await lockOf(msg.lock), key = typeof msg.key === 'string' ? await hash(msg.key) : null;
+      if (!this.room) return ws.close(4004, 'No such room');
       const at = ws.deserializeAttachment() || {};
-      const { state, seats } = this.room;
+      const { state, seats, locks = {} } = this.room;
 
       if (msg.t === 'hello') {
         ws.serializeAttachment({ ready: true, host: !!msg.host && msg.host === this.room.host, seat: typeof msg.seat === 'string' ? msg.seat.slice(0, 64) : null });
@@ -108,23 +122,46 @@ export class Room extends DurableObject {
       if (msg.t === 'sit') { // take a new seat by name, or claim one the host already added
         if (this.who(ws).playerId) throw new Error('You already have a seat.');
         const next = structuredClone(state);
-        let id = msg.id;
+        let id = msg.id, nextLocks = locks, host = at.host;
         if (id) {
           if (!next.players.some((p) => p.id === id)) throw new Error('That seat is gone.');
-          // Anyone can tap a name, so claiming one never brings banker rights with it.
-          next.players.find((p) => p.id === id).banker = false;
+          const lock = locks[id];
+          if (lock) {
+            const w = this.wrong[id];
+            if (w?.n >= 5 && Date.now() - w.at < 30000) throw new Error('Too many wrong tries. Wait 30 seconds.');
+            if (key !== lock.hash) {
+              this.wrong[id] = { n: (w?.n || 0) + 1, at: Date.now() };
+              throw new Error('That password isn’t right.');
+            }
+            delete this.wrong[id];
+            host ||= !!lock.host;
+          } else next.players.find((p) => p.id === id).banker = false; // anyone can tap an open name, so it brings no banker rights
           // Taking over a name moves the seat here, for someone who closed the tab or changed phone.
-          if (Object.values(seats).includes(id) && !msg.takeOver) throw new Error('Someone has just taken that seat. Tap it again if it’s yours.');
-        } else id = addPlayer(next, msg.name, Date.now()).id;
+          if (!lock && Object.values(seats).includes(id) && !msg.takeOver) throw new Error('Someone has just taken that seat. Tap it again if it’s yours.');
+        } else {
+          id = addPlayer(next, msg.name, Date.now()).id;
+          if (newLock) nextLocks = { ...locks, [id]: { ...newLock, host: at.host } };
+        }
         const seat = secret();
         const others = Object.fromEntries(Object.entries(seats).filter(([, taken]) => taken !== id));
-        this.room = { ...this.room, state: next, seats: { ...others, [seat]: id } };
-        ws.serializeAttachment({ ...at, seat });
-        ws.send(JSON.stringify({ t: 'seat', seat }));
+        this.room = { ...this.room, state: next, seats: { ...others, [seat]: id }, locks: nextLocks };
+        ws.serializeAttachment({ ...at, seat, host });
+        ws.send(JSON.stringify({ t: 'seat', seat, ...(host && { host: this.room.host }) }));
+      } else if (msg.t === 'lock') { // set, change or remove a password. The host can remove anyone's
+        const me = this.who(ws).playerId, id = msg.id || me;
+        if (!id || (id !== me && !(at.host && !newLock))) throw new Error('You can only set your own password.');
+        const { [id]: _, ...others } = locks;
+        this.room = { ...this.room, locks: newLock ? { ...others, [id]: { ...newLock, host: at.host } } : others };
+        delete this.wrong[id];
+      } else if (msg.t === 'stand') { // give up this phone's seat. The player stays in the game
+        const { [at.seat]: _, ...others } = seats;
+        this.room = { ...this.room, seats: others };
+        ws.serializeAttachment({ ...at, seat: null });
+        ws.send(JSON.stringify({ t: 'seat', seat: null }));
       } else if (msg.t === 'op') {
         const next = apply(state, msg.op, this.who(ws), Date.now());
         const ids = new Set(next.players.map((p) => p.id));
-        this.room = { ...this.room, state: next, seats: Object.fromEntries(Object.entries(seats).filter(([, id]) => ids.has(id))) };
+        this.room = { ...this.room, state: next, seats: Object.fromEntries(Object.entries(seats).filter(([, id]) => ids.has(id))), locks: Object.fromEntries(Object.entries(locks).filter(([id]) => ids.has(id))) };
       } else throw new Error('Unknown message.');
 
       await this.save();
