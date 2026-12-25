@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newGame, apply, results, stackValue, clock, upgrade, bankedBy, boughtBy, buyIns, buyOuts, inPlay, countValue, standings } from '../public/game.js';
-import { STYLES, HANDS, share } from '../public/tips.js';
+import { STYLES, RANGES, HANDS, share, levelOf } from '../public/tips.js';
 
 const H = { host: true, playerId: null };
 const run = (s, ...ops) => ops.reduce((g, op) => apply(g, op, H, 0), s);
@@ -153,14 +153,23 @@ test('bank chips are left out of the count, and a running game picks that up', (
   assert.throws(() => save((c) => ({ ...c, stack: 1 })), /bank only/);
 });
 
-test('each playing style adds hands to the one before', () => {
+test('opening hands loosen with each style and with fewer players', () => {
   assert.equal(HANDS.length, 169);
   assert.equal(HANDS.reduce((t, h) => t + h.ways, 0), 1326);
-  const pct = STYLES.map((_, i) => Math.round(share(i) * 100));
-  assert.ok(pct[0] >= 8 && pct[0] < pct[1] && pct[1] < pct[2] && pct[2] < pct[3] && pct[3] < 90, String(pct));
-  // The first style to play a hand is recorded, so check that no looser style's list drops it.
-  const least = (st, k, hi) => 'AKQJT98765432'.indexOf(st[k][hi] ?? ' ');
-  STYLES.slice(1).forEach((st, i) => { for (const k of ['suited', 'off']) for (const hi in STYLES[i][k]) assert.ok(least(st, k, hi) >= least(STYLES[i], k, hi), `${st.name} ${k} ${hi}`); });
+  // A hand records only the tightest range it is in, so check that no looser range drops anything.
+  const least = (c) => ' AKQJT98765432'.indexOf(c === '-' ? ' ' : c);
+  for (const r of RANGES) assert.match(r, /^[2-9] [2-9TJQ-]{12} [2-9TJQK-]{12}$/);
+  RANGES.slice(1).forEach((r, i) => [...r].forEach((c, k) => assert.ok(least(c) >= least(RANGES[i][k]), `range ${i + 2}`)));
+  const pct = (n) => STYLES.map((_, i) => Math.round(share(i, n) * 100));
+  assert.deepEqual(pct(6), [10, 22, 42, 67]);
+  for (let n = 2; n <= 10; n++) {
+    const p = pct(n);
+    assert.ok(p[0] < p[1] && p[1] < p[2] && p[2] < p[3], `${n}: ${p}`);
+    if (n > 2) pct(n - 1).forEach((v, i) => assert.ok(v >= p[i], `${n}: ${p}`));
+  }
+  assert.deepEqual([pct(0), pct(1), pct(24)], [pct(6), pct(6), pct(10)]);
+  const ace = HANDS.find((h) => h.hi === 'A' && h.lo === '9' && !h.suited);
+  assert.deepEqual([levelOf(ace, 3), levelOf(ace, 10)], [1, 3]);
 });
 
 const M = 60000;

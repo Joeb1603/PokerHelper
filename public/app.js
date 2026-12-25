@@ -191,6 +191,7 @@ const clockSvg = `<svg viewBox="0 -44 400 456" role="img" aria-label="Game timer
 <g transform="translate(92 48) rotate(-34)"><path d="M-62 4C-56-44-26-84 22-82 58-80 84-54 92-20 72-40 58-44 50-40 60-26 64-10 62 4Z" fill="#d3202f"/><path d="M50-40C60-26 64-10 62 4H34C38-14 32-46 22-60 34-58 44-50 50-40Z" fill="#a81523"/>
 <rect x="-74" y="-6" width="148" height="30" rx="15" fill="#fff"/><path d="M-60 18H60" stroke="#d9ecec" stroke-width="6" stroke-linecap="round"/><circle cx="93" cy="-12" r="17" fill="#fff"/><path d="M82-3a15 15 0 0 0 20 2" fill="none" stroke="#d9ecec" stroke-width="5" stroke-linecap="round"/></g></svg>`;
 
+let tipsFor; // tells the Tips section how many people are playing
 function render() {
   const { state: s, you, code } = store;
   if (!s) return;
@@ -200,10 +201,11 @@ function render() {
     $('main').innerHTML = `<section class="clock" id="clock" aria-label="Timer">${clockSvg}<p id="t-end"></p><div class="controls" id="controls"></div></section>
 <div class="stack"><section class="paper mine" id="mine" hidden></section><section class="paper" id="break" hidden></section><section class="paper" id="players"></section></div>
 <section class="guide" id="guide"></section><section class="guide" id="rules"></section><section class="paper" id="order"></section><section class="paper" id="tips"></section>`;
-    drawTips($('tips'));
+    tipsFor = drawTips($('tips'));
   }
   // The longer the player list, the more of the chip guide and rules move out from under it.
   $('main').className = `table ${you.host ? 'host' : 'guest'} ${s.players.length > 5 ? 'many' : s.players.length > 3 ? 'some' : 'few'}`;
+  tipsFor(s.players.length);
   const stack = stackValue(s), r = results(s), c = clock(s, store.now()), over = c.over;
   const me = s.players.find((p) => p.id === you.playerId), o = s.settings;
   const banker = isBanker(s, you);

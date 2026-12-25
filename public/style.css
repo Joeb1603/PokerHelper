@@ -95,7 +95,7 @@ details{margin-top:16px}summary{cursor:pointer;min-height:44px;padding:10px 0;fo
 .card i{font-style:normal;font-size:18px}.card:is(.h,.d){color:#c4182f}.card.spare{opacity:.42}
 .opening{display:grid;gap:14px}
 .styles{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}.styles button{padding-inline:4px}
-.styles [aria-pressed=true]{background:var(--green);color:var(--cream)}
+.table-size{font-weight:600;margin-bottom:4px}.styles [aria-pressed=true]{background:var(--green);color:var(--cream)}
 .key{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:10px;font-size:15px}.key li{display:flex;align-items:center;gap:7px}
 .key li::before{content:"";width:18px;height:18px;border-radius:4px;background:var(--cell)}
 .in{--cell:var(--green);--on:var(--cream)}.new{--cell:var(--gold);--on:var(--ink)}.out{--cell:#efe0c9;--on:#7d5a55}
