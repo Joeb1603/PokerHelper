@@ -97,6 +97,7 @@ const html = `<details class="tips"><summary><h2>Tips</h2></summary>
 <ol class="ranks">${RANKINGS.map(([name, list, text], i) => `<li>${cards(list)}<span><b>${i + 1}. ${name}</b><span class="note">${text}</span></span></li>`).join('')}</ol></details>
 <details><summary>Which opening hands to play</summary>
 <div class="opening"><div><div class="styles" role="group" aria-label="Playing style">${STYLES.map((st, i) => `<button type="button" data-style="${i}">${st.name}</button>`).join('')}</div>
+<label class="tick"><input type="checkbox" class="adjust">Adjust for room size</label>
 <p class="table-size"></p>
 <p class="style-text" aria-live="polite"></p>
 <ul class="key"><li class="new"></li><li class="in"></li><li class="out">Fold</li></ul></div>
@@ -104,7 +105,7 @@ const html = `<details class="tips"><summary><h2>Tips</h2></summary>
 <div class="help"><p class="picked" aria-live="polite">Tap any hand to see what it is.</p>
 <p class="note">These are the two cards you’re dealt in Texas Hold’em. Pairs run down the middle. T is a 10.</p>
 <p class="note"><b>s</b> means both cards are the same suit, and <b>o</b> means different suits (offsuit). J6s and J6o are two separate hands. Same suit is a bit stronger, because you can make a flush.</p>
-<p class="note">With fewer players, weaker hands are worth playing, so the grid changes as people join or leave. It’s only a rough guide. Play tighter when you act early in the hand or someone has raised, and looser when you’re one of the last to act.</p></div></div></details></details>`;
+<p class="note">With fewer players, weaker hands are worth playing, so the grid can change as people join or leave. It’s only a rough guide. Play tighter when you act early in the hand or someone has raised, and looser when you’re one of the last to act.</p></div></div></details></details>`;
 
 export function drawTips(root) {
   root.innerHTML = html;
@@ -130,10 +131,20 @@ export function drawTips(root) {
       draw();
     }
   });
-  // Called with how many people are in the game, each time that may have changed.
-  return (count) => {
-    const size = seats(count);
-    $('.table-size').textContent = count < 2 ? `Showing a table of ${USUAL}. This will match your game once people join.` : `For ${count} players, to match your game.`;
+  // Whether to follow the room is each person's own choice, remembered on their device.
+  const adjust = $('.adjust');
+  let count = 0;
+  try { adjust.checked = localStorage.getItem('tips-adjust') !== 'off'; } catch { adjust.checked = true; }
+  const resize = () => {
+    const size = seats(adjust.checked ? count : 0);
+    $('.table-size').textContent = !adjust.checked ? `For ${USUAL} players, whatever the size of your game.`
+      : count < 2 ? `Showing a table of ${USUAL}. This will match your game once people join.` : `For ${count} players, to match your game.`;
     if (size !== players) { players = size; draw(); }
   };
+  adjust.addEventListener('change', () => {
+    try { localStorage.setItem('tips-adjust', adjust.checked ? 'on' : 'off'); } catch { /* private mode */ }
+    resize();
+  });
+  // Called with how many people are in the game, each time that may have changed.
+  return (n) => { count = n; resize(); };
 }
