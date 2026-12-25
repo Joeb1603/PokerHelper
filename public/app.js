@@ -375,7 +375,8 @@ function sumCount(id) {
 
 // The password itself never leaves this device. The server gets a key made from it, which it hashes again.
 const passInput = (label, fill) => `<div><label for="pass">${label}</label><div class="pw"><input id="pass" type="password" maxlength="64" autocomplete="${fill}" autocapitalize="off" autocorrect="off" spellcheck="false"><button type="button" data-do="peek" aria-label="Show password">Show</button></div></div>`;
-const passField = passInput('Password, if you want one', 'new-password') + '<p class="note">It stops anyone else picking your name, and gets you back in from another phone. Don’t use one from anywhere else.</p>';
+// Without a password anyone can pick a name, from any phone. Only the host's brings anything back with it.
+const passField = (host, label = 'Password, if you want one') => `${passInput(label, 'new-password')}<p class="note">It stops anyone else picking your name${host ? ', and brings your host controls back on another device' : ''}. Don’t use one from anywhere else.</p>`;
 async function keyFrom(password, salt) {
   const enc = new TextEncoder(), raw = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 200000 }, raw, 256);
@@ -387,7 +388,7 @@ async function newLock() {
 }
 
 function startDialog() {
-  show(`<form data-form="start"><h2 id="dlg-title">Start a room</h2><label>Your name<input id="host-name" maxlength="20" autocomplete="off"></label><p class="note">Leave it empty if you’re only hosting.</p>${passField.replace('gets you back in from another phone', 'lets you host from another device')}
+  show(`<form data-form="start"><h2 id="dlg-title">Start a room</h2><label>Your name<input id="host-name" maxlength="20" autocomplete="off"></label><p class="note">Leave it empty if you’re only hosting.</p>${passField(true)}
 <div class="foot"><button type="button" data-do="close">Cancel</button><button class="go">Start</button></div></form>`);
 }
 function unlockDialog(id) {
@@ -398,7 +399,7 @@ function unlockDialog(id) {
 }
 function passwordDialog() {
   const on = store.locked[store.you.playerId];
-  show(`<form data-form="lock"><h2 id="dlg-title">${on ? 'Change your password' : 'Add a password'}</h2>${passField.replace('Password, if you want one', 'New password')}
+  show(`<form data-form="lock"><h2 id="dlg-title">${on ? 'Change your password' : 'Add a password'}</h2>${passField(store.you.host, 'New password')}
 <div class="foot">${on ? '<button type="button" data-do="unlock">Remove password</button>' : ''}<button type="button" data-do="close">Cancel</button><button class="go">Save</button></div></form>`);
 }
 
@@ -406,7 +407,7 @@ function passwordDialog() {
 function whoDialog() {
   store.asked = true;
   show(`<div class="col" data-who><h2 id="dlg-title">Who are you?</h2><div id="who-list"></div>
-<form data-form="sit"><label for="sit-name" id="who-new"></label><input id="sit-name" maxlength="20" placeholder="Your name" autocomplete="off">${passField}<p class="err" role="alert"></p><button class="go">Join</button></form>
+<form data-form="sit"><label for="sit-name" id="who-new"></label><input id="sit-name" maxlength="20" placeholder="Your name" autocomplete="off">${passField(store.you.host)}<p class="err" role="alert"></p><button class="go">Join</button></form>
 <div class="foot"><button type="button" data-do="notme">${store.you.host ? 'Just hosting' : 'Just watching'}</button></div></div>`);
   drawWho();
 }
