@@ -56,7 +56,7 @@ const cards = (list) => {
   return `<span class="cards" role="img" aria-label="${spoken}">${made.split(' ').map(draw('')).join('')}${rest ? rest.split(' ').map(draw('spare')).join('') : ''}</span>`;
 };
 
-const label = (h) => h.hi + h.lo;
+const label = (h) => h.hi + h.lo + (h.pair ? '' : `<small>${h.suited ? 's' : 'o'}</small>`);
 const describe = (h) => {
   const cap = (t) => t[0].toUpperCase() + t.slice(1);
   const what = h.pair ? `Pair of ${nameOf(h.hi)}${h.hi === '6' ? 'es' : 's'}` : `${cap(nameOf(h.hi))} and ${nameOf(h.lo)}, ${h.suited ? 'same suit' : 'different suits'}`;
@@ -71,10 +71,11 @@ const html = `<details class="tips"><summary><h2>Tips</h2></summary>
 <details><summary>Which opening hands to play</summary>
 <div class="opening"><div><div class="styles" role="group" aria-label="Playing style">${STYLES.map((st, i) => `<button type="button" data-style="${i}">${st.name}</button>`).join('')}</div>
 <p class="style-text" aria-live="polite"></p>
-<ul class="key"><li class="new"></li><li class="in">Tighter styles play it too</li><li class="out">Fold</li></ul></div>
-<div class="grid" role="img" aria-label="Grid of all 169 starting hands">${HANDS.map((h, i) => `<span data-hand="${i}">${label(h)}</span>`).join('')}</div>
+<ul class="key"><li class="new"></li><li class="in"></li><li class="out">Fold</li></ul></div>
+<div class="half"><p>Same suit (s) ↗</p><div class="grid" role="img" aria-label="Grid of all 169 starting hands">${HANDS.map((h, i) => `<span data-hand="${i}">${label(h)}</span>`).join('')}</div><p>↙ Different suits (o)</p></div>
 <div class="help"><p class="picked" aria-live="polite">Tap any hand to see what it is.</p>
-<p class="note">These are the two cards you’re dealt in Texas Hold’em. Pairs run down the middle. In the top right half both cards are the same suit, and in the bottom left half they’re different suits. T is a 10.</p>
+<p class="note">These are the two cards you’re dealt in Texas Hold’em. Pairs run down the middle. T is a 10.</p>
+<p class="note"><b>s</b> means both cards are the same suit, and <b>o</b> means different suits (offsuit). J6s and J6o are two separate hands. Same suit is a bit stronger, because you can make a flush.</p>
 <p class="note">It’s only a rough guide. Play tighter when you act early in the hand or someone has raised, and looser when you’re one of the last to act.</p></div></div></details></details>`;
 
 export function drawTips(root) {
@@ -83,9 +84,11 @@ export function drawTips(root) {
   const setStyle = (n) => {
     root.querySelectorAll('[data-style]').forEach((b, i) => b.setAttribute('aria-pressed', i === n));
     $('.style-text').innerHTML = `<b>Plays about ${Math.round(share(n) * 100)}% of hands.</b> ${STYLES[n].text}`;
-    $('.key .new').textContent = n ? `Added by ${STYLES[n].name}` : 'Play';
-    $('.key .in').hidden = !n;
-    cells.forEach((c, i) => { const { level } = HANDS[i]; c.className = level > n ? 'out' : level === n ? 'new' : 'in'; });
+    // Tight has no tighter style to add to, so all its hands are plain green.
+    $('.key .new').textContent = `Added by ${STYLES[n].name}`;
+    $('.key .new').hidden = !n;
+    $('.key .in').textContent = n ? 'Tighter styles play it too' : 'Play';
+    cells.forEach((c, i) => { const { level } = HANDS[i]; c.className = level > n ? 'out' : n && level === n ? 'new' : 'in'; });
   };
   root.addEventListener('click', (e) => {
     const style = e.target.closest('[data-style]'), cell = e.target.closest('[data-hand]');
